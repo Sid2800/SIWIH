@@ -239,9 +239,9 @@ class ReferenciaService:
         """
         Busca posibles referencias duplicadas según:
         - Paciente
-        - Fecha de recepción
         - Fecha de elaboración
         - Tipo de referencia
+        - Fecha de recepción (únicamente para referencias recibidas)
 
         Retorna la cantidad total y hasta cinco coincidencias.
         """
@@ -249,9 +249,9 @@ class ReferenciaService:
         # Validaciones básicas
         if (
             not criterios.paciente_id
-            or criterios.fecha_recepcion is None
             or criterios.fecha_elaboracion is None
             or criterios.tipo not in (0, 1)
+            or (criterios.tipo == 0 and criterios.fecha_recepcion is None)
         ):
             raise ValidationError(
                 "Buscar duplicidad: no se recibieron todos los criterios requeridos."
@@ -260,10 +260,17 @@ class ReferenciaService:
         try:
             qs = Referencia.objects.filter(
                 paciente_id=criterios.paciente_id,
-                fecha_recepcion__date=criterios.fecha_recepcion,
                 fecha_elaboracion__date=criterios.fecha_elaboracion,
                 tipo=criterios.tipo
-            ).annotate(
+            )
+
+            # La fecha de recepción solamente aplica a referencias recibidas.
+            if criterios.tipo == 0:
+                qs = qs.filter(
+                    fecha_recepcion__date=criterios.fecha_recepcion
+                )
+
+            qs = qs.annotate(
                 institucion=Case(
                     When(
                         tipo=0,
@@ -298,23 +305,29 @@ class ReferenciaService:
             for referencia in qs[:5]:
                 referencia["N"] = referencia.pop("id")
 
-                referencia["recibida"] = formatear_fecha_dd_mm_yyyy(
-                    referencia.pop("fecha_recepcion")
+                fecha_recepcion = referencia.pop("fecha_recepcion")
+
+                referencia["recibida"] = (
+                    formatear_fecha_dd_mm_yyyy(fecha_recepcion)
+                    if fecha_recepcion else None
                 )
 
                 referencia["elaborada"] = formatear_fecha_dd_mm_yyyy(
                     referencia.pop("fecha_elaboracion")
                 )
 
-
                 duplicados.append(referencia)
+
             return {
                 "cantidad": cantidad,
                 "referencias": duplicados
             }
 
         except Exception as e:
-            log_error(f"[duplicados referencia] {e}", LogApp.REFERENCIAS)
+            log_error(
+                f"[duplicados referencia] {e}",
+                LogApp.REFERENCIAS
+            )
             raise ValidationError(
                 f"Ocurrió un error al buscar posibles referencias duplicadas: {e}"
             )

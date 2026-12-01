@@ -765,37 +765,68 @@ def listarReferenciaAPI(request):
 
 @require_GET
 def verificar_duplicidad_referencia(request):
-    # Obtener parámetros del request GET
-    id_paciente = request.GET.get("idPaciente")
-    fecha_recepcion = parsear_fecha_iso(request.GET.get("fechaRecepcion"))
-    fecha_elaboracion = parsear_fecha_iso(request.GET.get("fechaElaboracion"))
-    tipo = request.GET.get("tipoReferencia")
-
-
-    # Validar campos obligatorios
-    if (
-        not id_paciente
-        or fecha_recepcion is None
-        or fecha_elaboracion is None
-        or tipo in (None, "")
-    ):
-        return JsonResponse({"error": "No se consignó la información requerida para comprobar duplicidad."}, status=400)
-
     try:
+        # Obtener parámetros del request GET
+        id_paciente = request.GET.get("idPaciente")
+        fecha_recepcion_raw = request.GET.get("fechaRecepcion")
+        fecha_elaboracion_raw = request.GET.get("fechaElaboracion")
+        tipo_raw = request.GET.get("tipoReferencia")
+
+        # Validar tipo
+        if tipo_raw in (None, ""):
+            return JsonResponse(
+                {"error": "No se consignó el tipo de referencia."},
+                status=400
+            )
+
+        tipo = int(tipo_raw)
+
+        if tipo not in (0, 1):
+            return JsonResponse(
+                {"error": "El tipo de referencia proporcionado no es válido."},
+                status=400
+            )
+
+        # Parsear fechas según el tipo de referencia
+        fecha_recepcion = None
+
+        if tipo == 0:
+            fecha_recepcion = parsear_fecha_iso(fecha_recepcion_raw)
+
+        fecha_elaboracion = parsear_fecha_iso(fecha_elaboracion_raw)
+
+        # Validar campos obligatorios
+        if (
+            not id_paciente
+            or fecha_elaboracion is None
+            or (tipo == 0 and fecha_recepcion is None)
+        ):
+            return JsonResponse(
+                {
+                    "error": (
+                        "No se consignó la información requerida "
+                        "para comprobar duplicidad."
+                    )
+                },
+                status=400
+            )
+
         criterios = SimpleNamespace(
             paciente_id=int(id_paciente),
             fecha_recepcion=fecha_recepcion,
             fecha_elaboracion=fecha_elaboracion,
-            tipo=int(tipo)
+            tipo=tipo
         )
 
-        if criterios.paciente_id <= 0 or criterios.tipo not in (0, 1):
+        if criterios.paciente_id <= 0:
             return JsonResponse(
                 {"error": "Los criterios proporcionados no son válidos."},
                 status=400
             )
 
-        resultado = ReferenciaService.buscar_duplicidad_referencia(criterios)
+        resultado = ReferenciaService.buscar_duplicidad_referencia(
+            criterios
+        )
 
         url_referencia = reverse(
             "referencia_editar",
@@ -804,6 +835,7 @@ def verificar_duplicidad_referencia(request):
                 "slug": "referencia"
             }
         )
+
         return JsonResponse({
             "duplicado": resultado["cantidad"] > 0,
             "cantidad": resultado["cantidad"],
@@ -820,6 +852,11 @@ def verificar_duplicidad_referencia(request):
     except Exception as e:
         log_info(e)
         return JsonResponse(
-            {"error": "Ocurrió un error al comprobar posibles referencias duplicadas."},
+            {
+                "error": (
+                    "Ocurrió un error al comprobar posibles "
+                    "referencias duplicadas."
+                )
+            },
             status=500
         )
