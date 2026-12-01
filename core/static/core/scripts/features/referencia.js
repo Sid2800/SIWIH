@@ -1645,6 +1645,7 @@ document.addEventListener('DOMContentLoaded', function () {
             const fechaRecepcion = formData.get("fecha_recepcion");
             const fechaElaboracion = formData.get("fecha_elaboracion");
             const tipo = formData.get("tipo");
+            
 
             const resultado = await buscarReferenciaSimilar(
                 pacienteId,
@@ -1659,9 +1660,18 @@ document.addEventListener('DOMContentLoaded', function () {
             }
 
             if (resultado.duplicado) {
+
+                const datosPaciente = DATOS_PACIENTE?.id
+                    ? DATOS_PACIENTE
+                    : {
+                        dni: document.getElementById("id_dniPaciente").value,
+                        expediente: document.getElementById("id_numeroExpediente").value,
+                        nombre: document.getElementById("id_nombreCompletoPaciente").value
+                    };
+
                 const config = {
                     titulo: "Referencias similares encontradas",
-                    datos: DATOS_PACIENTE,
+                    datos: datosPaciente,
                     duplicados: resultado.referencias,
                     enlace: true,
                     url: resultado.url_referencia
