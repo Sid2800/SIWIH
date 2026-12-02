@@ -7,6 +7,7 @@ from core.utils.utilidades_calculos import calcular_porcentaje
 from core.utils.utilidades_textos import formatear_dni, formatear_expediente, construir_nombre_dinamico
 from django.utils.timezone import localtime
 from core.constants.domain_constants import LogApp
+from core.constants.choices_constants import AtencionRequerida
 from core.utils.utilidades_logging import *
 from django.db.models.functions import Coalesce
 
@@ -359,7 +360,10 @@ class RefInformeService:
         AREAS = {
             1: "EMERGENCIA OBTETRICA",
             2: "EMERGENCIA GENERAL",
-            3: "CONSULTA EXTERNA"
+            3: "CONSULTA EXTERNA",
+            4: "HOSPITALIZACION",
+            5:"OTROS"
+
         }
 
         campo_fecha = "fecha_elaboracion" if recibida == 1 else "fecha_recepcion"
@@ -398,17 +402,18 @@ class RefInformeService:
 
             total_general = qs.count()
 
-            for area in [1, 2, 3]:
+            for area in  AtencionRequerida.values:
                 qs_filtrado = qs.filter(atencion_requerida=area)
                 tabla, total = RefInformeService.generar_tabla_por_gestor(qs_filtrado)
 
-                tabla_final.append((
-                    "__HEADER__",
-                    f"{AREAS.get(area)}-{str(total)}",
-                    calcular_porcentaje(total, total_general)
-                ))
+                if total > 0:
+                    tabla_final.append((
+                        "__HEADER__",
+                        f"{AtencionRequerida(area).label}-{total}",
+                        calcular_porcentaje(total, total_general)
+                    ))
 
-                tabla_final.extend(tabla)
+                    tabla_final.extend(tabla)
 
             tabla_final.append(("TOTAL", total_general, "100%"))
 
@@ -420,7 +425,7 @@ class RefInformeService:
             total_general_resp = 0
             total_general_der = 0
 
-            for area in [1, 2, 3]:
+            for area in AtencionRequerida.values:
                 resultado = RefInformeService.generar_tabla_referencia_respuestas_gestor(qs, area)
 
                 tabla_area = resultado["tabla"]
@@ -428,22 +433,24 @@ class RefInformeService:
                 total_respuestas_area = resultado["total_respuestas"]
                 total_derivadas_area = resultado["total_derivadas"]
 
-                # HEADER DEL ÁREA (6 columnas)
-                tabla_final.append((
-                    "__HEADER__",
-                    f"{AREAS.get(area)}-{str(total_area)}",
-                    total_respuestas_area,
-                    calcular_porcentaje(total_respuestas_area, total_area),
-                    total_derivadas_area,
-                    calcular_porcentaje(total_derivadas_area, total_respuestas_area),
-                ))
 
-                tabla_final.extend(tabla_area)
+                if total_area > 0:
+                    # HEADER DEL ÁREA (6 columnas)
+                    tabla_final.append((
+                        "__HEADER__",
+                        f"{AtencionRequerida(area).label}-{str(total_area)}",
+                        total_respuestas_area,
+                        calcular_porcentaje(total_respuestas_area, total_area),
+                        total_derivadas_area,
+                        calcular_porcentaje(total_derivadas_area, total_respuestas_area),
+                    ))
 
-                # Acumular totales generales
-                total_general_ref += total_area
-                total_general_resp += total_respuestas_area
-                total_general_der += total_derivadas_area
+                    tabla_final.extend(tabla_area)
+
+                    # Acumular totales generales
+                    total_general_ref += total_area
+                    total_general_resp += total_respuestas_area
+                    total_general_der += total_derivadas_area
 
             # TOTAL GENERAL
             tabla_final.append((
@@ -1491,6 +1498,8 @@ class RefInformeService:
             "total_respuestas": total_respuestas,
             "total_derivadas": total_derivadas,
         }
+
+
             
     @staticmethod
     def generar_tabla_referencia_enviada_nivel(qs):
