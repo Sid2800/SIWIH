@@ -140,12 +140,12 @@ class TipoMovimientoCita(models.IntegerChoices):
     
 
 class TipoAusencia(models.IntegerChoices):
-    VACACIONES = 1, "VACACIONES"
+    VACACIONES = 1, "VACACIONES ORDINARIAS"
     INCAPACIDAD = 2, "INCAPACIDAD"
     PERMISO = 3, "PERMISO"
     CAPACITACION = 4, "CAPACITACIÓN"
     CONGRESO = 5, "CONGRESO"
-    PROFILACTICA = 6, "PROFILÁCTICA"
+    PROFILACTICA = 6, "VACACIONES PROFILÁCTICAS"
     OTROS = 7, "OTROS"
     FERIADO = 8, "FERIADO"
 

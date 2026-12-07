@@ -137,6 +137,9 @@ text-overflow: ellipsis;
 .tg-navigation button{
    width: 4rem;
    height: 4rem;
+   display: flex;
+   align-items: center;
+   justify-content: center;
 
    padding: .3rem .5rem;
 
@@ -171,12 +174,14 @@ text-overflow: ellipsis;
    transform: scale(.96);
 }
 
-.tg-navigation button svg{
-   width: 2.5rem;
-   height: 2.5rem;
+.tg-navigation button svg {
+   display: block;
+   width: 100%;
+   height: 100%;
+   max-width: 2.5rem;
+   max-height: 2.5rem;
 
-   margin-top: .3rem;
-
+   margin: 0;
    flex-shrink: 0;
 }
 

@@ -6,6 +6,7 @@ from core.constants.choices_constants import EstadoRegistro, DiaSemana, EstadoCu
 from core.constants.domain_constants import EstadoTemporalPeriodo
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
+from rrhh.models import Ausencia
 
 
 # Create your models here.
@@ -178,51 +179,6 @@ class Configuracion_cupo(models.Model):
     
     def __str__(self): return f"{self.tipo_atencion} - {self.cupos} cupos"
 
-
-class Ausencia(models.Model):
-    personal_salud = models.ForeignKey(PersonalSalud, on_delete=models.PROTECT, related_name="ausencias")
-    fecha_inicio = models.DateField(verbose_name="Fecha inicio")
-    fecha_fin = models.DateField(verbose_name="Fecha Fin")
-    tipo = models.SmallIntegerField(choices=TipoAusencia.choices)
-    observaciones = models.TextField(null=True, blank=True)
-    estado = models.SmallIntegerField(
-        choices=EstadoRegistro.choices,
-        default=EstadoRegistro.ACTIVO
-    )
-    fecha_creado = models.DateTimeField(verbose_name="Fecha Creado", auto_now_add=True)
-    creado_por = models.ForeignKey(User, on_delete=models.PROTECT, related_name='ausencias_creadas', null=True, blank=True)
-    fecha_modificado = models.DateTimeField(verbose_name="Fecha Editado", auto_now=True )
-    modificado_por = models.ForeignKey(User, on_delete=models.PROTECT, related_name='ausencias_modificadas', null=True, blank=True )
-
-
-    @property
-    def estado_temporal(self):
-        hoy = date.today()
-
-        if hoy < self.fecha_inicio:
-            return EstadoTemporalPeriodo.FUTURO.value
-        elif self.fecha_inicio <= hoy <= self.fecha_fin:
-            return EstadoTemporalPeriodo.EN_EJECUCION.value
-        else:
-            return  EstadoTemporalPeriodo.FINALIZADO.value
-
-    
-    class Meta:
-        verbose_name = "Ausencia"
-        verbose_name_plural = "Ausencias"
-        ordering = ["-fecha_inicio"]
-
-        indexes = [
-            models.Index(fields=["estado"]),
-            models.Index(fields=["personal_salud"]),
-            models.Index(fields=["fecha_inicio", "fecha_fin"]),
-        ]
-
-    def __str__(self):
-        return (
-            f"{self.personal_salud} "
-            f"{self.fecha_inicio} - {self.fecha_fin}"
-        )
 
 
 class Dia_quirurgico(models.Model):

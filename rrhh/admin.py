@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Empleado, PersonalSalud, PersonalNoClinico, Jornada_laboral
+from .models import Empleado, PersonalSalud, PersonalNoClinico, Jornada_laboral, Ausencia, FeriadoNacional
 
 
 class EmpleadoAdmin(admin.ModelAdmin):
@@ -132,8 +132,134 @@ class JornadaLaboralAdmin(admin.ModelAdmin):
 
 
 
+class AusenciaAdmin(admin.ModelAdmin):
+
+    list_display = (
+        'id',
+        'personal_salud',
+        'fecha_inicio',
+        'fecha_fin',
+        'tipo',
+        'estado',
+    )
+
+    list_filter = (
+        'tipo',
+        'estado',
+        'fecha_inicio',
+        'fecha_fin',
+    )
+
+    search_fields = (
+        'personal_salud__empleado__primer_nombre',
+        'personal_salud__empleado__primer_apellido',
+        'personal_salud__especialidad__nombre_especialidad',
+        'observaciones',
+    )
+
+    autocomplete_fields = (
+        'personal_salud',
+        'creado_por',
+        'modificado_por',
+    )
+
+    readonly_fields = (
+        'fecha_creado',
+        'creado_por',
+        'fecha_modificado',
+        'modificado_por',
+    )
+
+    ordering = (
+        '-fecha_inicio',
+    )
+
+    def get_queryset(self, request):
+
+        queryset = super().get_queryset(request)
+
+        return queryset.select_related(
+            'personal_salud',
+            'personal_salud__empleado',
+            'personal_salud__especialidad',
+            'creado_por',
+            'modificado_por',
+        )
+
+    def save_model(self, request, obj, form, change):
+
+        if not obj.pk:
+            obj.creado_por = request.user
+
+        obj.modificado_por = request.user
+
+        super().save_model(
+            request,
+            obj,
+            form,
+            change
+        )
+
+
+
+class FeriadoNacionalAdmin(admin.ModelAdmin):
+
+    list_display = (
+        'nombre_feriado_nacional',
+        'fecha_inicio',
+        'fecha_fin',
+        'estado',
+        'fecha_creado',
+    )
+
+    list_filter = (
+        'estado',
+        'fecha_inicio',
+        'fecha_fin',
+    )
+
+    search_fields = (
+        'nombre_feriado_nacional',
+        'observaciones',
+    )
+
+    ordering = (
+        '-fecha_inicio',
+        'nombre_feriado_nacional',
+    )
+
+    readonly_fields = (
+        'nombre_feriado_nacional',
+        'fecha_inicio',
+        'fecha_fin',
+        'observaciones',
+        'estado',
+        'fecha_creado',
+        'creado_por',
+        'fecha_modificado',
+        'modificado_por',
+    )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related(
+            'creado_por',
+            'modificado_por',
+        )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
 
 admin.site.register(Empleado, EmpleadoAdmin)
 admin.site.register(PersonalSalud, PersonalSaludAdmin)
 admin.site.register(PersonalNoClinico, PersonalNoClinicoAdmin)
 admin.site.register(Jornada_laboral, JornadaLaboralAdmin)
+admin.site.register(Ausencia, AusenciaAdmin)
+admin.site.register(FeriadoNacional, FeriadoNacionalAdmin)
