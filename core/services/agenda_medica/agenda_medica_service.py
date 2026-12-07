@@ -1,4 +1,4 @@
-from agenda_medica.models import Cupo_agenda, Ausencia
+from agenda_medica.models import Cupo_agenda
 from agenda_medica.validators import AusenciaValidator
 from cita.models import Historial_cita
 from core.constants.choices_constants import EstadoCupoAgenda, TipoMovimientoCita, EstadoRegistro

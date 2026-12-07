@@ -137,7 +137,7 @@ text-overflow: ellipsis;
 .tg-navigation button{
    width: 4rem;
    height: 4rem;
-    display: flex;
+   display: flex;
    align-items: center;
    justify-content: center;
 

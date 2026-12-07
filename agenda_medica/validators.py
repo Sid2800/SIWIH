@@ -13,7 +13,8 @@ from core.constants.choices_constants import EstadoRegistro, DiaSemana, TipoMovi
 from core.constants.domain_constants import EstadoTemporalPeriodo, LogApp
 from core.utils.utilidades_logging import log_error, log_info, log_warning
 from core.utils.utilidades_fechas import parsear_fecha_iso, fechas_iguales, obtener_fechas_por_dia_semana
-from agenda_medica.models import Periodo_laboral, Dia_laboral,Cupo_agenda, Configuracion_cupo, Ausencia
+from agenda_medica.models import Periodo_laboral, Dia_laboral,Cupo_agenda, Configuracion_cupo
+from  rrhh.models import Ausencia
 from core.validators.fecha_validator import validar_dia_semana
 
 class PeriodoLaboralValidator:

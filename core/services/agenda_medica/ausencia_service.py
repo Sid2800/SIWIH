@@ -1,5 +1,5 @@
-from agenda_medica.models import Ausencia, Cupo_agenda
-
+from agenda_medica.models import Cupo_agenda
+from rrhh.models import Ausencia
 from django.core.exceptions import ValidationError
 from core.constants.choices_constants import EstadoRegistro, TipoAusencia
 from core.constants.domain_constants import EstadoTemporalPeriodo

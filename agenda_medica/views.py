@@ -14,7 +14,8 @@ from core.constants.choices_constants import TipoAusencia, TipoMovimientoCita
 from django.views.decorators.http import require_GET
 from django.urls import  reverse
 from core.utils.utilidades_fechas import formatear_fecha_dd_mm_yyyy
-from agenda_medica.models import Periodo_laboral,Ausencia
+from agenda_medica.models import Periodo_laboral
+from rrhh.models import Ausencia
 from agenda_medica.validators import DiaLaboralValidator, PeriodoLaboralValidator, AgendaMedicaValidator, AusenciaValidator
 from core.services.agenda_medica.periodo_laboral_service import PeriodoLaboralService
 from core.services.agenda_medica.configuracion_dia_service  import  ConfiguracionDiaService

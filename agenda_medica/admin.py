@@ -5,11 +5,10 @@ from agenda_medica.models import (
     Dia_laboral,
     Configuracion_cupo,
     Cupo_agenda,
-    Ausencia,
     Dia_quirurgico
 )
 
-from rrhh.models import PersonalSalud
+from rrhh.models import PersonalSalud, Ausencia
 
 
 class CupoAtencionInline(admin.TabularInline):
@@ -221,74 +220,6 @@ class CupoAgendaAdmin(admin.ModelAdmin):
             change
         )
 
-class AusenciaAdmin(admin.ModelAdmin):
-
-    list_display = (
-        'id',
-        'personal_salud',
-        'fecha_inicio',
-        'fecha_fin',
-        'tipo',
-        'estado',
-    )
-
-    list_filter = (
-        'tipo',
-        'estado',
-        'fecha_inicio',
-        'fecha_fin',
-    )
-
-    search_fields = (
-        'personal_salud__empleado__primer_nombre',
-        'personal_salud__empleado__primer_apellido',
-        'personal_salud__especialidad__nombre_especialidad',
-        'observaciones',
-    )
-
-    autocomplete_fields = (
-        'personal_salud',
-        'creado_por',
-        'modificado_por',
-    )
-
-    readonly_fields = (
-        'fecha_creado',
-        'creado_por',
-        'fecha_modificado',
-        'modificado_por',
-    )
-
-    ordering = (
-        '-fecha_inicio',
-    )
-
-    def get_queryset(self, request):
-
-        queryset = super().get_queryset(request)
-
-        return queryset.select_related(
-            'personal_salud',
-            'personal_salud__empleado',
-            'personal_salud__especialidad',
-            'creado_por',
-            'modificado_por',
-        )
-
-    def save_model(self, request, obj, form, change):
-
-        if not obj.pk:
-            obj.creado_por = request.user
-
-        obj.modificado_por = request.user
-
-        super().save_model(
-            request,
-            obj,
-            form,
-            change
-        )
-
 
 class DiaQuirurgicoAdmin(admin.ModelAdmin):
 
@@ -361,4 +292,3 @@ admin.site.register(Periodo_laboral, PeriodoLaboralAdmin)
 admin.site.register(Dia_laboral, DiaLaboralAdmin)
 admin.site.register(Configuracion_cupo, ConfiguracionCupoAdmin)
 admin.site.register(Cupo_agenda, CupoAgendaAdmin)
-admin.site.register(Ausencia, AusenciaAdmin)
