@@ -287,6 +287,7 @@ const API_URLS = {
    guardarDiaLaboral: urls["guardarDiaLaboral"],
    guardarAusencia: urls["guardarAusencia"],
    eliminarDiaLaboral: urls["eliminarDiaLaboral"],
+   replicarDiaLaboral: urls["replicarDiaLaboral"],
    obtenerDiaLaboral: urls["obtenerDiaLaboral"],
    editarPeriodoLaboral: urls["editarPeriodoLaboral"],
    configurarPeridoLaboral: urls["configurarPeridoLaboral"],

@@ -4,6 +4,7 @@ from cita.models import Historial_cita
 from core.constants.choices_constants import EstadoCupoAgenda, TipoMovimientoCita, EstadoRegistro
 from core.utils.utilidades_fechas import filtro_rango_fecha
 from django.db.models import Prefetch
+from datetime import datetime, timedelta
 
 from datetime import timedelta
 
@@ -237,3 +238,47 @@ class AgendaMedicaService:
                         "-hora_inicio"
                   )
             )
+
+
+      @classmethod
+      def obtener_rango_horario(cls, entries):
+            hora_inicio = None
+            hora_fin = None
+
+            if not entries:
+                  return {
+                        "horaInicio": 7,
+                        "horaFin": 13,
+                  }
+
+            for entry in entries:
+                  inicio = entry.get("start")
+                  fin = entry.get("end")
+
+                  if not inicio or not fin:
+                        continue
+
+                  try:
+                        hora_inicio_entry = datetime.fromisoformat(inicio).time()
+                        hora_fin_entry = datetime.fromisoformat(fin).time()
+                  except (TypeError, ValueError):
+                        continue
+
+                  if hora_inicio is None or hora_inicio_entry < hora_inicio:
+                        hora_inicio = hora_inicio_entry
+
+                  if hora_fin is None or hora_fin_entry > hora_fin:
+                        hora_fin = hora_fin_entry
+
+            if hora_inicio is None:
+                  return {
+                        "horaInicio": None,
+                        "horaFin": None,
+                  }
+
+            return {
+                  "horaInicio": hora_inicio.hour,
+                  "horaFin": hora_fin.hour + bool(
+                        hora_fin.minute or hora_fin.second or hora_fin.microsecond
+                  ),
+            }

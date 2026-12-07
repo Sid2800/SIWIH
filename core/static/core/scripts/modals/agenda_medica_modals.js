@@ -421,19 +421,20 @@ const ManejarPeriodoLaboral = (function (){
         estadoRegistroObjeto.disabled = false;
 
         // componentes generales
-        slect.disable();
         jornada.disabled = true;
 
         switch (estadoTemporal) {
             case EstadoTemporalPeriodo.EN_EJECUCION:
                 fechaInicio.readOnly = true;
                 estadoRegistroObjeto.disabled = true;
+                slect.disable();
                 break;
 
             case EstadoTemporalPeriodo.FINALIZADO:
                 fechaInicio.readOnly = true;
                 fechaFinal.readOnly = true;
                 estadoRegistroObjeto.disabled = true;
+                slect.disable();
                 break;
         }
 
@@ -667,7 +668,7 @@ const ManejarDiaLaboral = (function (){
 
                                 <div class="formularioCampoModal">
                                     <label for="modal-dia-laboral-duracion_minutos">Duración :</label>
-                                    <input type="number" id="modal-dia-laboral-duracion_minutos" class="formularioCampo-text" name="duracion_minutos" min="5" max="60" step="5" value="5">
+                                    <input type="number" id="modal-dia-laboral-duracion_minutos" class="formularioCampo-text" name="duracion_minutos" min="10" max="60" step="5" value="10">
                                 </div>
                                 
                                 <div>
@@ -1180,9 +1181,9 @@ const ManejarDiaLaboral = (function (){
             return;
         }
 
-        if (!controles.duracionDetalle || Number(controles.duracionDetalle.value) < 5) {
+        if (!controles.duracionDetalle || Number(controles.duracionDetalle.value) < 10) {
             Swal.showValidationMessage(
-                "La duración debe ser mayor o igual a 5 minutos"
+                "La duración debe ser mayor o igual a 10 minutos"
             );
             return;
         }
@@ -1591,7 +1592,6 @@ const ManejarDiaLaboral = (function (){
 
 
 
-
 const ManejarAusencia = (function (){
     let modalTitulo = "";
     let modalAusenciaID = null;
@@ -1783,7 +1783,6 @@ const ManejarAusencia = (function (){
         const slect = controles.personalSalud;
         slect._changeHandler  = function (){
             const options = slect.getSelectedOptions();
-            console.log(options)
             if (!options) { 
                 controles.especialidad.value = ""; 
                 return; 
@@ -2276,13 +2275,8 @@ const ManejarAusencia = (function (){
             return
         }
 
-        console.log("llma a editar")
-
-
         try {
             const csrfToken = window.CSRF_TOKEN;
-
-            console.log(formData);
 
             const response = await fetch(API_URLS.editarAusencia, {
                 method: "POST",
@@ -2330,5 +2324,335 @@ const ManejarAusencia = (function (){
     }
 
     return { open };
+
+})();
+
+
+
+
+//   replicacion dia laboral
+
+const ManejarReplicacionDiaLaboral = (function () {
+
+    //#region Estado
+
+    let estado = {
+        periodoId: null,
+        diasOrigen: [],
+        diasDestino: [],
+    };
+
+    let controles = {};
+
+    //#endregion
+
+
+    //#region Modal
+
+    async function open(config = {}) {
+
+        estado = {
+            periodoId: null,
+            diasOrigen: [],
+            diasDestino: [],
+            contexto:{},
+            ...config
+        };
+
+
+
+        if (!estado.diasOrigen.length) {
+            toastr.warning(
+                "No existen días laborales configurados para replicar."
+            );
+            return false;
+        }
+
+        if (!estado.diasDestino.length) {
+            toastr.warning(
+                "No existen días disponibles para recibir la configuración."
+            );
+            return false;
+        }
+
+        const modal = await Swal.fire({
+
+            title: `<i class="bi bi-copy"></i>Replicar configuración`,
+
+            html: `
+                    <div class="tituloFormulario-subrallado"></div>
+
+                    <div class="modal-contendor-data-encabezado"
+                        id="modalDiaLaboralDuplicarHeader"
+                        style="margin-bottom: 10px">
+                    </div>
+
+                    <fieldset class="modalDiaLaboralReplicarCampos">
+                        <legend>Replicacion</legend>
+
+                        <div class="formularioCampoModal">
+                            <label for="replicacionDiaOrigen">
+                                Dia Origen
+                            </label>
+
+                            <select
+                                id="replicacionDiaOrigen"
+                                class="formularioCampo-text">
+                            </select>
+                        </div>
+
+                        <div class="modalDiaLaboralReplicar_diasDestino">
+
+                            <div id="replicacionDiasDestino">
+                            </div>
+                        </div>
+
+                    </fieldset>
+                    
+                `,
+
+            showCancelButton: true,
+            showCloseButton: true,
+            showLoaderOnConfirm: true,
+
+            confirmButtonText: `
+                <i class="bi bi-copy"></i> Replicar
+            `,
+
+            cancelButtonText: `
+                <i class="bi bi-x-circle-fill"></i> Cancelar
+            `,
+
+            customClass: {
+                popup: 'contenedor-modal-dia-laboral',
+                title: 'contener-modal-titulo',
+                confirmButton: 'contener-modal-boton-confirmar',
+                cancelButton: 'contener-modal-boton-cancelar'
+            },
+
+            didOpen: () => inicializar(),
+
+            preConfirm: async () => {
+                return await procesarReplicacion();
+            }
+
+        });
+
+        return modal.isConfirmed ? modal.value : false;
+    }
+
+    //#endregion
+
+
+    //#region funciones
+    function nutrirSelectOrigen() {
+
+        controles.diaOrigen.innerHTML = `
+            <option value="" selected disabled>
+                Seleccione un día
+            </option>
+        `;
+
+        const opciones = estado.diasOrigen.map(dia => `
+            <option value="${dia.id}">
+                ${dia.nombre_dia} | ${dia.total_cupos} Cupos
+            </option>
+        `).join("");
+
+        controles.diaOrigen.insertAdjacentHTML(
+            "beforeend",
+            opciones
+        );
+
+    }
+
+    function nutrirChecksDestino() {
+
+        const opciones = estado.diasDestino.map(dia => `
+            <label
+                class="ck-formulario"
+                for="chk-replicar-dia-${dia.numero_dia}"
+            >
+                <input
+                    type="checkbox"
+                    id="chk-replicar-dia-${dia.numero_dia}"
+                    class="ck-formulario__checkbox"
+                    value="${dia.numero_dia}"
+                >
+
+                <div class="ck-formulario__base">
+                    <div class="ck-formulario__bolita"></div>
+                </div>
+
+                <span class="ck-formulario__label">
+                    ${dia.nombre_dia}
+                </span>
+            </label>
+        `).join("");
+
+        controles.diasDestino.innerHTML = `
+            <span class="modalDiaLaboralReplicar_diasDestino-titulo">
+                <i class="bi bi-calendar-week"></i>
+                Días destino
+            </span>
+
+            <div class="modalDiaLaboralReplicar_diasDestino-opciones">
+                ${opciones}
+            </div>
+
+        `;
+    }
+    
+    //#endregion
+
+
+    //#region Inicialización
+
+    function inicializar() {
+
+        inicializarControles();
+
+
+        renderDatosContexto("modalDiaLaboralDuplicarHeader", {
+            "Personal Clínico": estado.contexto.personal_clinico,
+            "Periodo": estado.contexto.periodo,
+            "Jornada": estado.contexto.jornada
+        });;
+
+        nutrirSelectOrigen();
+        nutrirChecksDestino();
+
+    }
+
+
+    function inicializarControles() {
+
+        controles = {
+            header: document.getElementById(
+                "modalDiaLaboralDuplicarHeader"
+            ),
+
+            diaOrigen: document.getElementById(
+                "replicacionDiaOrigen"
+            ),
+
+            diasDestino: document.getElementById(
+                "replicacionDiasDestino"
+            )
+        };
+
+    }
+
+    //#endregion
+
+
+    //#region Validaciones
+
+    function obtenerDatosFormulario() {
+
+        const diaOrigen = Number(
+            controles.diaOrigen.value
+        );
+
+        const diasSeleccionados = controles.diasDestino.querySelectorAll(
+            'input[type="checkbox"]:checked'
+        );
+
+
+        const diasDestino = [...diasSeleccionados].map(
+            check => Number(check.value)
+        );
+
+        if (!diaOrigen) {
+
+            Swal.showValidationMessage(
+                "Seleccione un día de origen."
+            );
+
+            return false;
+        }
+
+        if (!diasDestino.length) {
+
+            Swal.showValidationMessage(
+                "Seleccione al menos un día destino."
+            );
+
+            return false;
+        }
+
+        return {
+            periodoId: estado.periodoId,
+            diaOrigen,
+            diasDestino
+        };
+    }
+
+    //#endregion
+
+
+    //#region Persistencia
+
+    async function procesarReplicacion() {
+
+        Swal.resetValidationMessage();
+
+        const datos = obtenerDatosFormulario();
+
+        if (!datos) {
+            return false;
+        }
+
+        try {
+            const response = await fetch(
+                API_URLS.replicarDiaLaboral,
+                {
+                    method: "POST",
+
+                    headers: {
+                        "Content-Type": "application/json",
+                        "X-CSRFToken": window.CSRF_TOKEN
+                    },
+
+                    body: JSON.stringify(datos)
+                }
+            );
+
+            const data = await response.json();
+            // Validaciones controladas.
+            if (response.status === 400) {
+
+                Swal.showValidationMessage(
+                    data.error || "No se pudo replicar la configuración."
+                );
+
+                return false;
+            }
+
+            // Errores reales.
+            if (!response.ok) {
+
+                throw new Error(
+                    data.error ||
+                    "No se pudo completar la replicación."
+                );
+            }
+            return data.guarda;
+
+        } catch (error) {
+            toastr.error(
+                error.message,
+                "Error al replicar configuración"
+            );
+            return false;
+        }
+    }
+
+    //#endregion
+
+
+    return {
+        open
+    };
 
 })();

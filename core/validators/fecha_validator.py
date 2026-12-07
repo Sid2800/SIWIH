@@ -1,6 +1,7 @@
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from datetime import date, datetime
+from core.constants.choices_constants import DiaSemana
 
 def validar_fecha(fecha, anio_minimo=2000, permitir_futuro=False, permitir_pasado=True):
     # Convertir a datetime si es date
@@ -103,3 +104,24 @@ def validar_horario(hora_inicio, hora_fin):
         )
 
     return hora_inicio, hora_fin
+
+
+def validar_dia_semana(dia, nombre_campo="Día de la semana"):
+    """
+    Valida que el valor corresponda a un día de la semana.
+    Acepta enteros o cadenas numéricas.
+    """
+
+    try:
+        dia = int(dia)
+    except (TypeError, ValueError):
+        raise ValidationError(
+            f"{nombre_campo}: Debe ser un número entero válido."
+        )
+
+    if dia not in DiaSemana.values:
+        raise ValidationError(
+            f"{nombre_campo}: El día de la semana no es válido."
+        )
+
+    return dia

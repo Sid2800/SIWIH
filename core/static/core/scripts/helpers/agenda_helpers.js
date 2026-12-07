@@ -25,7 +25,8 @@ const AgendaMedicaHelper = (function () {
          return {
             entries: data.entries,
             opciones_tipos_atencion: data.opciones_tipos_atencion || [],
-            workingDays: data.workingDays
+            workingDays: data.workingDays,
+            rangoHorario: data.rangoHorario || { startHour: 7, endHour: 13 }
          };
 
       } catch (error) {

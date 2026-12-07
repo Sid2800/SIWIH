@@ -65,7 +65,9 @@ const TimeGrid = ( function () {
 
       // Navigation
       navigation: true,
+      // Callbacks
       onDateChange: null,
+      onRefresh: null,
 
       // Modo de vision
       views: true,
@@ -196,6 +198,18 @@ const TimeGrid = ( function () {
 
       },
 
+      objeto(nombre, valor) {
+         if (
+            valor === null ||
+            typeof valor !== "object" ||
+            Array.isArray(valor)
+         ) {
+            throw new TypeError(
+                  `TimeGrid: '${nombre}' debe ser un objeto.`
+            );
+         }
+      },
+
       fecha(nombre, valor) {
          if (!(valor instanceof Date)) {
                throw new TypeError(
@@ -253,6 +267,14 @@ const TimeGrid = ( function () {
                throw new RangeError(
                   `TimeGrid: '${valor}' no es una zona horaria válida.`
                );
+         }
+      },
+
+      funcion(nombre, valor) {
+         if (valor !== null && typeof valor !== "function") {
+            throw new TypeError(
+                  `TimeGrid: '${nombre}' debe ser una función.`
+            );
          }
       },
 
@@ -805,14 +827,16 @@ const TimeGrid = ( function () {
          return [
             entry.title,
             entry.subtitle,
-            `${formatearFecha(entry.start)} - ${formatearFecha(fin)}`
+            `${formatearFecha(entry.start)} - ${formatearFecha(fin)}`,
+            entry.description
          ].filter(Boolean).join("\n");
       }
 
       return [
          entry.title,
          entry.subtitle,
-         `${formatearFecha(entry.start)} ${formatearHora(entry.start)} - ${formatearFecha(entry.end)} ${formatearHora(entry.end)}`
+         `${formatearFecha(entry.start)} ${formatearHora(entry.start)} - ${formatearFecha(entry.end)} ${formatearHora(entry.end)}`,
+         entry.description
       ].filter(Boolean).join("\n");
    }
 
@@ -940,6 +964,14 @@ const TimeGrid = ( function () {
          );
       }
 
+      // callbacks
+      Validadores.funcion("onDateChange", opciones.onDateChange);
+      Validadores.funcion("onRefresh", opciones.onRefresh);
+
+      if (opciones.onRefresh === null) {
+         opciones.onRefresh = actualizar;
+      }
+
    }
 
 
@@ -978,6 +1010,12 @@ const TimeGrid = ( function () {
             .querySelector(".tg-button-next")
             .addEventListener("click", () => {
                   navegarFecha(1);
+            });
+
+         controles.container
+            .querySelector(".tg-button-refresh")
+            .addEventListener("click", () => {
+                  opciones.onRefresh();
             });
 
       }
@@ -1085,6 +1123,13 @@ const TimeGrid = ( function () {
                   ${renderIcon("next")}
                </button>
 
+               <button
+                  type="button"
+                  class="tg-button tg-button-navigation tg-button-refresh"
+                  aria-label="Actualizar agenda">
+                  ${renderIcon("refresh")}
+               </button>
+
             </div>
          `;
       }
@@ -1190,6 +1235,7 @@ const TimeGrid = ( function () {
       }
 
    }
+
 
    function renderGrid() {
 
@@ -1878,6 +1924,7 @@ const TimeGrid = ( function () {
    function cambiarFecha(fecha) {
       Validadores.fecha("fecha", fecha);
       estado.date = fecha;
+      actualizar();
       notificarCambioFecha();
    }
 
@@ -1911,6 +1958,15 @@ const TimeGrid = ( function () {
       );
          
 
+   }
+
+   function cambiarHorario(horario) {
+      Validadores.objeto("horario", horario);
+
+      validarHoras(horario);
+
+      opciones.startHour = horario.startHour;
+      opciones.endHour = horario.endHour;
    }
 
 //#endregion
@@ -2563,6 +2619,7 @@ const TimeGrid = ( function () {
       cambiarVista,
       cambiarTitulo,
       cambiarEntries,
+      cambiarHorario,
       cambiarDiasLaborales,
       actualizar,
       destroy() {

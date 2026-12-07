@@ -74,175 +74,185 @@
             </fieldset>
 
             <fieldset class="configurarPeriodoContenedorTarjetaDiasSemana">
-            <legend>Días de la Semana</legend>
+                <div class="configurarPeriodoCabeceraDiasSemana">
+                    <span>Días de la Semana</span>
+                    {% if mostrar_replicar %}
+                        <button type="button" id="btn-replicar-configuracion" class="btn-replicar-configuracion configurar-periodo-dia-tarjeta-boton">
+                            <i class="bi bi-copy"></i>
+                            REPLICAR CONF.
+                        </button>
+                    {% endif %}
+                </div>
 
-            <div class="contenedor-dias-semana">
-                {% for dia in dias_configurados %}
+                
 
-                    {% if dia.configurado %}
-                        <div class="configurar-periodo-dia-tarjeta
-                        {% if dia.quirurgico %}quirugico{% endif %}
-                        " data-dia-semana="{{ dia.numero_dia }}" data-id-dia-laboral="{{ dia.id }}">
+                <div class="contenedor-dias-semana">
+                    {% for dia in dias_configurados %}
 
-                            <div class="configurar-periodo-dia-tarjeta-header">
-                                <div class="configurar-periodo-dia-tarjeta-header-titulo">
-                                    {{ dia.nombre_dia }}
+                        {% if dia.configurado %}
+                            <div class="configurar-periodo-dia-tarjeta
+                            {% if dia.quirurgico %}quirugico{% endif %}
+                            " data-dia-semana="{{ dia.numero_dia }}" data-id-dia-laboral="{{ dia.id }}">
+
+                                <div class="configurar-periodo-dia-tarjeta-header">
+                                    <div class="configurar-periodo-dia-tarjeta-header-titulo">
+                                        {{ dia.nombre_dia }}
+                                    </div>
+
+                                    <div class="configurar-periodo-dia-tarjeta-header-estado">
+
+                                        {% if dia.quirurgico %}
+                                            <span class="material-symbols-outlined" title="Día quirúrgico">medical_mask</span>
+                                        {% else %}
+
+                                            <i class="bi bi-people-fill icon" title="Día configurado"></i>
+                                        {% endif %}
+
+                                    </div>
+
                                 </div>
 
-                                <div class="configurar-periodo-dia-tarjeta-header-estado">
+
+                                <div class="configurar-periodo-dia-tarjeta-body">
+
+                                    <div class="dia-info-item">
+                                        <i class="bi bi-clock-fill"></i>
+                                        <span>
+                                            {{ dia.hora_inicio|time:"H:i" }}
+                                            -
+                                            {{ dia.hora_fin|time:"H:i" }}
+                                        </span>
+                                    </div>
 
                                     {% if dia.quirurgico %}
-                                        <span class="material-symbols-outlined" title="Día quirúrgico">medical_mask</span>
+
+                                        <div class="dia-info-item">
+                                            <span class="material-symbols-outlined">medical_mask</span>
+                                            <span>Quirúrgico</span>
+                                        </div>
+
                                     {% else %}
 
-                                        <i class="bi bi-people-fill icon" title="Día configurado"></i>
+                                        <div class="dia-info-item">
+                                            <i class="bi bi-people-fill"></i>
+                                            <span>{{ dia.total_cupos }} Cupos</span>
+                                        </div>
+
+                                        <div class="dia-info-item">
+                                            <i class="bi bi-grid-fill"></i>
+                                            <span>{{ dia.total_tipos }} Tipos Atención</span>
+                                        </div>
+
+                                    {% endif %}
+
+                                </div>
+
+
+                                <div class="configurar-periodo-dia-tarjeta-footer">
+
+                                    {% if not dia.quirurgico %}
+
+                                        <button type="button" class="configurar-periodo-dia-tarjeta-boton" 
+                                        title="Editar día laboral">
+                                            <i class="bi bi-pencil-fill"></i>
+                                            <span>Editar</span>
+                                        </button>
+
+                                        <button type="button" class="configurar-periodo-dia-tarjeta-boton configurar-periodo-dia-tarjeta-boton-secundario eliminar"
+                                        title="Eliminar día laboral">
+                                            <i class="bi bi-trash-fill"></i>
+                                        </button>
+
+
+                                    {% else %}
+
+                                        <button type="button" class="configurar-periodo-dia-tarjeta-boton quitar-quirurgico"
+                                        title="Quitar día quirúrgico">
+                                            <i class="bi bi-trash-fill"></i>
+                                            <span>Quitar</span>
+                                        </button>
+
                                     {% endif %}
 
                                 </div>
 
                             </div>
 
+                        {% else %}
 
-                            <div class="configurar-periodo-dia-tarjeta-body">
+                            <div
+                                class="configurar-periodo-dia-tarjeta tarjeta-no-configurada"
+                                data-dia-semana="{{ dia.numero_dia }}"
+                                data-id-dia-laboral=""
+                            >
 
-                                <div class="dia-info-item">
-                                    <i class="bi bi-clock-fill"></i>
-                                    <span>
-                                        {{ dia.hora_inicio|time:"H:i" }}
-                                        -
-                                        {{ dia.hora_fin|time:"H:i" }}
-                                    </span>
+                                <div class="configurar-periodo-dia-tarjeta-header">
+
+                                    <div class="configurar-periodo-dia-tarjeta-header-titulo">
+                                        {{ dia.nombre_dia }}
+                                    </div>
+
+                                    <div class="configurar-periodo-dia-tarjeta-header-estado">
+
+                                        <i class="bi bi-exclamation-triangle-fill" title="Día sin configurar"></i>
+                            
+                                    </div>
+
                                 </div>
 
-                                {% if dia.quirurgico %}
+
+                                <div class="configurar-periodo-dia-tarjeta-body tarjeta-no-configurada">
 
                                     <div class="dia-info-item">
-                                        <span class="material-symbols-outlined">medical_mask</span>
-                                        <span>Quirúrgico</span>
+                                        <i class="bi bi-exclamation-triangle-fill"></i>
+                                        <span>SIN CONFIGURAR</span>
                                     </div>
 
-                                {% else %}
-
-                                    <div class="dia-info-item">
-                                        <i class="bi bi-people-fill"></i>
-                                        <span>{{ dia.total_cupos }} Cupos</span>
-                                    </div>
-
-                                    <div class="dia-info-item">
-                                        <i class="bi bi-grid-fill"></i>
-                                        <span>{{ dia.total_tipos }} Tipos Atención</span>
-                                    </div>
-
-                                {% endif %}
-
-                            </div>
+                                </div>
 
 
-                            <div class="configurar-periodo-dia-tarjeta-footer">
+                                <div class="configurar-periodo-dia-tarjeta-footer">
 
-                                {% if not dia.quirurgico %}
-
-                                    <button type="button" class="configurar-periodo-dia-tarjeta-boton" 
-                                    title="Editar día laboral">
-                                        <i class="bi bi-pencil-fill"></i>
-                                        <span>Editar</span>
+                                    <button
+                                        type="button"
+                                        class="configurar-periodo-dia-tarjeta-boton"
+                                        title="Definir día laboral"
+                                    >
+                                        <i class="bi bi-gear-fill"></i>
+                                        <span>Definir</span>
                                     </button>
 
-                                    <button type="button" class="configurar-periodo-dia-tarjeta-boton configurar-periodo-dia-tarjeta-boton-secundario eliminar"
-                                    title="Eliminar día laboral">
-                                        <i class="bi bi-trash-fill"></i>
-                                    </button>
+                                    {% if periodo.personal_salud.puede_operar %}
 
-
-                                {% else %}
-
-                                    <button type="button" class="configurar-periodo-dia-tarjeta-boton quitar-quirurgico"
-                                    title="Quitar día quirúrgico">
-                                        <i class="bi bi-trash-fill"></i>
-                                        <span>Quitar</span>
+                                    <button
+                                        type="button"
+                                        class="configurar-periodo-dia-tarjeta-boton configurar-periodo-dia-tarjeta-boton-secundario definir-quirurgico"
+                                        title="Configurar día quirúrgico"
+                                    >
+                                        <span class="material-symbols-outlined">
+                                        medical_mask
+                                        </span>
                                     </button>
 
                                 {% endif %}
 
-                            </div>
 
-                        </div>
-
-                    {% else %}
-
-                        <div
-                            class="configurar-periodo-dia-tarjeta tarjeta-no-configurada"
-                            data-dia-semana="{{ dia.numero_dia }}"
-                            data-id-dia-laboral=""
-                        >
-
-                            <div class="configurar-periodo-dia-tarjeta-header">
-
-                                <div class="configurar-periodo-dia-tarjeta-header-titulo">
-                                    {{ dia.nombre_dia }}
-                                </div>
-
-                                <div class="configurar-periodo-dia-tarjeta-header-estado">
-
-                                    <i class="bi bi-exclamation-triangle-fill" title="Día sin configurar"></i>
-                        
                                 </div>
 
                             </div>
 
+                        {% endif %}
 
-                            <div class="configurar-periodo-dia-tarjeta-body tarjeta-no-configurada">
+                    {% endfor %}
+                    <!-- TARJETA -->
+                    
 
-                                <div class="dia-info-item">
-                                    <i class="bi bi-exclamation-triangle-fill"></i>
-                                    <span>SIN CONFIGURAR</span>
-                                </div>
+                    
 
-                            </div>
+        
 
-
-                            <div class="configurar-periodo-dia-tarjeta-footer">
-
-                                <button
-                                    type="button"
-                                    class="configurar-periodo-dia-tarjeta-boton"
-                                    title="Definir día laboral"
-                                >
-                                    <i class="bi bi-gear-fill"></i>
-                                    <span>Definir</span>
-                                </button>
-
-                                {% if periodo.personal_salud.puede_operar %}
-
-                                <button
-                                    type="button"
-                                    class="configurar-periodo-dia-tarjeta-boton configurar-periodo-dia-tarjeta-boton-secundario definir-quirurgico"
-                                    title="Configurar día quirúrgico"
-                                >
-                                    <span class="material-symbols-outlined">
-                                    medical_mask
-                                    </span>
-                                </button>
-
-                            {% endif %}
-
-
-                            </div>
-
-                        </div>
-
-                    {% endif %}
-
-                {% endfor %}
-                <!-- TARJETA -->
-                
-
-                
-
-    
-
-            </div>
-        </fieldset>
+                </div>
+            </fieldset>
             
         
         </div>
@@ -258,6 +268,8 @@
             
 
     </div>
+
+    {{ dias_configurados|json_script:"dias-semana-data" }}
     
 {% endblock content %}
 
@@ -271,17 +283,22 @@
 
 <script>
     const contextoAgenda = {
-    periodoId: "{{ periodo.id|escapejs }}",
-    personalClinicoNombre: "{{ periodo.personal_salud.empleado.nombre_completo|escapejs }}",
-    periodoTexto: "{{ periodo.periodo_formateado|escapejs }}",
-    jornada: {
-        nombre: "{{ periodo.jornada_laboral.nombre_jornada_laboral|escapejs }}",
-        horaInicio: "{{ periodo.jornada_laboral.hora_inicio }}",
-        horaFin: "{{ periodo.jornada_laboral.hora_fin }}",
-        duracion: "{{ periodo.jornada_laboral.duracion_minutos }}"
-    }
-};
+        periodoId: "{{ periodo.id|escapejs }}",
+        personalClinicoNombre: "{{ periodo.personal_salud.empleado.nombre_completo|escapejs }}",
+        periodoTexto: "{{ periodo.periodo_formateado|escapejs }}",
+        jornada: {
+            nombre: "{{ periodo.jornada_laboral.nombre_jornada_laboral|escapejs }}",
+            horaInicio: "{{ periodo.jornada_laboral.hora_inicio }}",
+            horaFin: "{{ periodo.jornada_laboral.hora_fin }}",
+            duracion: "{{ periodo.jornada_laboral.duracion_minutos }}"
+        }
+    };
+    
+    
+
+
 </script>
+
 <script src="{% static 'core/scripts/helpers/clinico_helpers.js' %}"></script>
 <script src="{% static 'core/scripts/helpers/agenda_helpers.js' %}"></script>
 <script src="{% static 'core/scripts/modals/agenda_medica_modals.js' %}"></script>

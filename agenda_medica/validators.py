@@ -14,8 +14,7 @@ from core.constants.domain_constants import EstadoTemporalPeriodo, LogApp
 from core.utils.utilidades_logging import log_error, log_info, log_warning
 from core.utils.utilidades_fechas import parsear_fecha_iso, fechas_iguales, obtener_fechas_por_dia_semana
 from agenda_medica.models import Periodo_laboral, Dia_laboral,Cupo_agenda, Configuracion_cupo, Ausencia
-from django.db.models import Prefetch
-from cita.models import Historial_cita
+from core.validators.fecha_validator import validar_dia_semana
 
 class PeriodoLaboralValidator:
 
@@ -54,6 +53,20 @@ class PeriodoLaboralValidator:
             "Las nuevas fechas no pueden trasladar el período laboral. "
             "Solo se permite reducir o ampliar el período original."
         )
+
+    @classmethod
+    def validarHorarioDiaLaboral(cls, periodo_registro, dia_configuracion):
+
+        jornada = periodo_registro.jornada_laboral
+
+        if (
+            dia_configuracion.hora_ini < jornada.hora_inicio or
+            dia_configuracion.hora_fin > jornada.hora_fin
+        ):
+            raise ValidationError(
+                "El horario configurado para el día laboral debe estar comprendido dentro del horario de la jornada laboral."
+            )
+
 
     @classmethod
     def validarPeriodoFuturo(cls, periodo):
@@ -158,6 +171,7 @@ class PeriodoLaboralValidator:
             fecha_modificado=fecha_modificado,
             fecha_impacto=fecha_impacto
         )
+
         
     @classmethod
     def validarSolapamientoEdicionPeriodo(cls, periodo_front, periodo_registro):
@@ -181,12 +195,6 @@ class PeriodoLaboralValidator:
     @classmethod
     def validarReglasEdicionPeriodoLaboral(cls, periodo_front, periodo_registro):
 
-        # Cambio de personal
-        if periodo_front.personal_id != periodo_registro.personal_salud.id:
-            raise ValidationError(
-                "No se permite el cambio de personal en un período laboral."
-            )
-
         # Cambio de jornada laboral
         if periodo_front.jornada_id != periodo_registro.jornada_laboral.id:
             raise ValidationError(
@@ -195,7 +203,8 @@ class PeriodoLaboralValidator:
 
         # Estado real del período registrado
         estado = periodo_registro.estado_temporal
-
+        cambio_personal = False
+        
         # Validar según estado
         if estado == EstadoTemporalPeriodo.FINALIZADO:
 
@@ -206,6 +215,13 @@ class PeriodoLaboralValidator:
         elif estado == EstadoTemporalPeriodo.EN_EJECUCION:
 
             hoy = timezone.localdate()
+
+
+            # Cambio de personal
+            if periodo_front.personal_id != periodo_registro.personal_salud.id:
+                raise ValidationError(
+                    "No se permite el cambio de personal en un período laboral."
+                )
 
             if periodo_front.estado is False:
                 raise ValidationError(
@@ -234,15 +250,28 @@ class PeriodoLaboralValidator:
                 periodo_front.fecha_inicio,
                 periodo_front.fecha_final
             )
+            
 
-        if (
+            # Validar solapamiento por cambio de profesional o ampliación del período.
+            cambio_personal = (
+                periodo_front.personal_id != periodo_registro.personal_salud_id
+            )
+
+            if cambio_personal:
+                validar_personal_salud_activo(periodo_front.personal_id)
+
+        ampliacion = (
             periodo_front.fecha_inicio < periodo_registro.fecha_inicio
             or periodo_front.fecha_final > periodo_registro.fecha_fin
-        ):
+        )
+
+        if cambio_personal or ampliacion:
             cls.validarSolapamientoEdicionPeriodo(
                 periodo_front,
                 periodo_registro
             )
+
+
 
 
     @classmethod
@@ -275,11 +304,10 @@ class PeriodoLaboralValidator:
 class DiaLaboralValidator:
     
     @classmethod
-    def _validarPertenenciaDiaLaboral_PeriodoLaboral(cls, dia_id, periodo_id, dia_numero):
+    def _validarPertenenciaDiaLaboral_PeriodoLaboral(cls, dia_id, periodo_id):
         dia_registro = Dia_laboral.objects.filter(
             id=dia_id,
             periodo_laboral_id=periodo_id,
-            dia_semana=dia_numero,
             estado=EstadoRegistro.ACTIVO
         ).first()
 
@@ -458,7 +486,7 @@ class DiaLaboralValidator:
             config.orden = validar_entero_positivo(config.orden, "Orden")
             config.id_tipo_atencion = validar_entero_positivo(config.id_tipo_atencion, "Id tipo atencion")
             config.cupos = validar_entero_positivo(config.cupos, "cupos")
-            config.duracion = validar_entero_positivo(config.duracion, "duracion")
+            config.duracion = validar_entero_positivo(config.duracion, "duracion", minimo=10) # Duración mínima de 10 minutos
             # Calcular minutos ocupados
             minutos_ocupados += config.cupos * config.duracion
 
@@ -496,6 +524,82 @@ class DiaLaboralValidator:
         )
 
 
+    @classmethod
+    def validarArgumentosReplicarDiaLaboral(cls, data):
+        periodo_id = data.get('periodoId')
+        dias_destino = data.get('diasDestino')
+        dia_origen_id = data.get('diaOrigen')
+
+        periodo_id = validar_entero_positivo(periodo_id, "Id Periodo")
+        dia_origen_id = validar_entero_positivo(dia_origen_id, "Dia Origen")
+
+
+        # Validar lista
+        if not isinstance(dias_destino, list):
+                    raise ValidationError(
+                        "Las dias a replicar no son inválidas."
+                    )
+
+        # Validar no vacío
+        if not dias_destino:
+            raise ValidationError(
+                "Debe agregar al menos un dia destino."
+            )
+
+
+        #Validar cada identificador
+        dias_destino = [
+            validar_dia_semana(dia, "Día destino")
+            for dia in dias_destino
+        ]
+
+        return SimpleNamespace(
+                    periodo_id=periodo_id,
+                    dias_destino=dias_destino,
+                    dia_origen_id=dia_origen_id
+                )
+
+
+    @classmethod
+    def validarReplicacionDialaboral(cls, replicacion):
+        from core.services.agenda_medica.configuracion_dia_service import ConfiguracionDiaService
+        replicacion.periodo_registro= PeriodoLaboralValidator._validarExistenciaPeriodoLaboral(
+            replicacion.periodo_id,
+            bloquear=True
+            )
+
+        PeriodoLaboralValidator.validarPeriodoFuturo(
+            replicacion.periodo_registro
+        )
+
+        
+        replicacion.dia_laboral_origen = (
+            ConfiguracionDiaService.obtener_dia_laboral_cupos_historial_citas(
+                replicacion.dia_origen_id,
+                replicacion.periodo_registro
+            )
+        )
+
+        if replicacion.dia_laboral_origen is None:
+            raise ValidationError(
+                "El día laboral de origen no existe o no pertenece al período indicado."
+            )
+
+        dias_no_disponibles = set(
+            replicacion.periodo_registro.dias_laborales
+            .filter(
+                estado=EstadoRegistro.ACTIVO
+            )
+            .values_list("dia_semana", flat=True)
+        )
+
+        for dia in replicacion.dias_destino:
+            if dia in dias_no_disponibles:
+                raise ValidationError(
+                    "Uno o más días destino ya están configurados o son quirúrgicos."
+                )
+
+
 
     @classmethod
     def validarCreacionDiaLaboral(cls, dia_configuracion):
@@ -508,6 +612,8 @@ class DiaLaboralValidator:
         # Validar que el día exista dentro del período
 
         cls._validarDiaDentroPeriodo(periodo_registro, dia_configuracion.dia_numero)
+
+        PeriodoLaboralValidator.validarHorarioDiaLaboral(periodo_registro, dia_configuracion)
 
 
         # Validar que el día no sea quirúrgico
@@ -557,8 +663,11 @@ class DiaLaboralValidator:
         #validar que el dia exista dentro del periodo
         cls._validarDiaDentroPeriodo(dia_configuracion.periodo_registro, n_dia)
 
+        # Validar horario dentro de la jornada laboral
+        PeriodoLaboralValidator.validarHorarioDiaLaboral(dia_configuracion.periodo_registro,dia_configuracion)
+
         #validar que dias labnorarl pertenezca al periodo indicado
-        dia_configuracion.dia_registro = cls._validarPertenenciaDiaLaboral_PeriodoLaboral(dia_id, periodo_id, n_dia)
+        dia_configuracion.dia_registro = cls._validarPertenenciaDiaLaboral_PeriodoLaboral(dia_id, periodo_id)
 
         # Configuraciones existentes del día
         dia_configuracion.configuraciones_registro = (
@@ -624,11 +733,11 @@ class DiaLaboralValidator:
 
 
     @classmethod
-    def validarEliminarDiaLaboral(cls, dia_id):
+    def validarEliminarDiaLaboral(cls, dia_id, periodo):
         from core.services.agenda_medica.configuracion_dia_service import ConfiguracionDiaService 
 
 
-        dia_laboral = ConfiguracionDiaService.obtener_dia_laboral_cupos_historial_citas(dia_id)
+        dia_laboral = ConfiguracionDiaService.obtener_dia_laboral_cupos_historial_citas(dia_id, periodo)
 
 
         if dia_laboral is None:
@@ -758,7 +867,7 @@ class DiaQuirurgicoValidator:
 
     @classmethod
     def validarQuitarDiaQuirurgico(cls, data):
-
+        from agenda_medica.models import Dia_laboral
         dia_laboral_id = data.get("diaLaboralId")
 
         validar_entero_positivo(
@@ -766,19 +875,36 @@ class DiaQuirurgicoValidator:
             "Id día laboral"
         )
 
-        dia_laboral = DiaLaboralValidator._validarDiaQuirurgico(dia_laboral_id)
+        # Obtener el período al que pertenece el día
+        periodo_id = Dia_laboral.objects.filter(
+            id=dia_laboral_id
+        ).values_list(
+            "periodo_laboral_id",
+            flat=True
+        ).first()
+
+        if not periodo_id:
+            raise ValidationError(
+                "El día laboral seleccionado no existe."
+            )
+
+        # Bloquear el período antes de validar la operación
+        periodo = PeriodoLaboralValidator._validarExistenciaPeriodoLaboral(
+            periodo_id,
+            bloquear=True
+        )
+
+        PeriodoLaboralValidator.validarPeriodoFuturo(periodo)
+
+        # Volver a consultar el día después de obtener el bloqueo
+        dia_laboral = DiaLaboralValidator._validarDiaQuirurgico(
+            dia_laboral_id
+        )
 
         if not dia_laboral:
             raise ValidationError(
                 "El día laboral seleccionado no corresponde a un día quirúrgico."
             )
-
-        periodo = PeriodoLaboralValidator._validarExistenciaPeriodoLaboral(
-            dia_laboral.periodo_laboral_id,
-            bloquear=True
-        )
-
-        PeriodoLaboralValidator.validarPeriodoFuturo(periodo)
 
         return dia_laboral
 
@@ -819,6 +945,7 @@ class AusenciaValidator:
                 "El período de ausencia se solapa con otra ausencia registrada "
                 "para el mismo personal de salud."
             )
+
 
     @classmethod
     def validarPersistenciaAusencia(cls, ausencia, fecha_validada):

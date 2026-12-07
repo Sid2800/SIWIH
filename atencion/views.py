@@ -71,6 +71,7 @@ def guardarAtencion(request):
       return JsonResponse({'error': str(e)},status=400)
    
    except Exception as e:
+      print(e, LogApp.ATENCION)
       return JsonResponse({'error': "No logramos procesar la atencion"}, status=500)
 
 
