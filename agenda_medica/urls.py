@@ -22,6 +22,8 @@ urlpatterns = [
 
     
     path('guardar-dia-laboral/', views.guardarDiaLaboral, name='guardar_dia_laboral'),
+    path('replicar-dia-laboral', views.replicarDiaLaboral, name='replicar_dia_laboral'),
+
     path('guardar-ausencia/', views.guardarAusencia, name='guardar_ausencia'),
     path('editar-ausencia', views.editarAusencia, name='editar_ausencia'),
 

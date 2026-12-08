@@ -14,7 +14,8 @@ from core.constants.choices_constants import TipoAusencia, TipoMovimientoCita
 from django.views.decorators.http import require_GET
 from django.urls import  reverse
 from core.utils.utilidades_fechas import formatear_fecha_dd_mm_yyyy
-from agenda_medica.models import Periodo_laboral,Ausencia
+from agenda_medica.models import Periodo_laboral
+from rrhh.models import Ausencia
 from agenda_medica.validators import DiaLaboralValidator, PeriodoLaboralValidator, AgendaMedicaValidator, AusenciaValidator
 from core.services.agenda_medica.periodo_laboral_service import PeriodoLaboralService
 from core.services.agenda_medica.configuracion_dia_service  import  ConfiguracionDiaService
@@ -23,7 +24,7 @@ from core.services.agenda_medica.dia_quirurgico_service import DiaQuirurgicoServ
 from core.services.agenda_medica.ausencia_service import AusenciaService
 from usuario.permisos import verificar_permisos_usuario
 from core.utils.utilidades_textos import generar_slug
-from core.utils.utilidades_logging import log_error
+from core.utils.utilidades_logging import log_error, log_info
 from core.utils.utilidades_request import parse_json_request
 from django.views.decorators.http import require_POST, require_http_methods
 
@@ -104,8 +105,13 @@ class ConfigurarPeriodo(UnidadRolRequiredMixin,DetailView):
         dias_configurados = (PeriodoLaboralService.construir_dias_semana_ui(id_periodo))
 
         context['dias_configurados'] = dias_configurados
+
+        mostrar_replicar = any(
+            dia["configurado"] and not dia["quirurgico"]
+            for dia in dias_configurados
+        )
+        context["mostrar_replicar"] = mostrar_replicar
         return context
-    
 
 
 def listarPeriodosLaboralesAPI(request):
@@ -459,6 +465,7 @@ def guardarPeriodoLaboral(request):
         )
 
     except Exception as e:
+        log_info(e, LogApp.AGENDA)
         return JsonResponse({'error': 'No se pudo guardar el periodo'}, status=500)
 
 
@@ -840,22 +847,35 @@ class AgendaMedicaAPI(View):
                 key=lambda opcion: opcion["text"].casefold()
             )
 
-            data = AusenciaService.obtener_ausencias(criterios)
-            ausencias, dias_con_ausencias = AusenciaService.transformar_ausencias(data)
-
-
             dataqx = DiaQuirurgicoService.obtener_dias_quirurgicos(criterios)
             dias_quirurgicos, dias_con_dias_quirurgicos = DiaQuirurgicoService.transformar_dias_quirurgicos(dataqx)
 
-            entries = entries + ausencias + dias_quirurgicos
+            entries = entries  + dias_quirurgicos
+            rango_horario = AgendaMedicaService.obtener_rango_horario(entries)
+
+            if rango_horario is None:
+                rango_horario = {
+                    "horaInicio": 7,
+                    "horaFin": 13,
+                }
+
+            data = AusenciaService.obtener_ausencias(criterios)
+            ausencias, dias_con_ausencias = AusenciaService.transformar_ausencias(data)
+
+            entries = entries + ausencias
+            
+
             dias_con_entries = sorted(
                 set(dias_con_entries) | set(dias_con_dias_quirurgicos)
             )
 
+
+            print("rango_horario", rango_horario)
             return JsonResponse({
                 "entries": entries,
                 "opciones_tipos_atencion": opciones_tipos_atencion,
                 "workingDays": dias_con_entries,
+                "rangoHorario": rango_horario,
             })
 
         except ValidationError as e:
@@ -863,4 +883,32 @@ class AgendaMedicaAPI(View):
                 {'error': str(e)},
                 status=400
             )
-                
+
+
+
+def replicarDiaLaboral(request):
+    if not verificar_permisos_usuario(request.user, AGENDA_MEDICA_EDITOR_ROLES, AGENDA_MEDICA_EDITOR_UNIDADES):
+        return JsonResponse({'error': 'No tienes permisos para realizar esta accion'}, status=403)
+
+    try:
+        data = parse_json_request(request)
+        replicacion = DiaLaboralValidator.validarArgumentosReplicarDiaLaboral(data)
+        resultado = ConfiguracionDiaService.replicarDiaLaboral(replicacion, request.user)
+
+        return JsonResponse({
+            "guarda": resultado,
+        }, status=200)
+        
+
+    except ValueError:
+        return JsonResponse(
+            {'error': 'Error interno del servidor. Contacte al área de informática.'},
+            status=500
+        )
+
+    except ValidationError as e:
+        return JsonResponse({'error': e.messages[0]}, status=400)
+
+    except Exception as e:
+        log_info(e, LogApp.AGENDA)
+        return JsonResponse({'error': 'No se pudo procesar el periodo'}, status=500)

@@ -136,6 +136,23 @@ class ConfiguracionDiaService:
 
         fechas_dias = PeriodoLaboralService.obtener_fechas_validas_dia_laboral(periodo_laboral, dia_laboral.dia_semana)
 
+        
+        # Comprobar que no existan cupos previamente generados
+        existen_cupos = Cupo_agenda.objects.filter(
+            configuracion_cupo__dia_laboral=dia_laboral,
+            fecha__in=fechas_dias,
+            estado__in=[
+                EstadoCupoAgenda.DISPONIBLE,
+                EstadoCupoAgenda.ASIGNADO
+            ]
+        ).exists()
+
+        if existen_cupos:
+            raise ValidationError(
+                "Ya existen cupos activos o asignados para las fechas de este día laboral."
+            )
+
+
 
         cls._crear_cupos_agenda(
             dia_laboral,
@@ -202,10 +219,11 @@ class ConfiguracionDiaService:
 
 
     @classmethod
-    def obtener_dia_laboral_cupos_historial_citas(cls, dia_id):
+    def obtener_dia_laboral_cupos_historial_citas(cls, dia_id, periodo):
         return (Dia_laboral.objects
                     .filter(
                         id=dia_id,
+                        periodo_laboral=periodo,
                         estado=EstadoRegistro.ACTIVO
                     )
                     .prefetch_related(
@@ -1135,9 +1153,10 @@ class ConfiguracionDiaService:
 
             PeriodoLaboralValidator.validarPeriodoFuturo(periodo)
 
-            # Validar día laboral y recuperar sus relaciones
+            # Validar día laboral y recuperar sus rlaciones
             dia_laboral = DiaLaboralValidator.validarEliminarDiaLaboral(
-                dia_id
+                dia_id,
+                periodo
             )
 
             configuraciones = dia_laboral.configuraciones_registro
@@ -1165,3 +1184,43 @@ class ConfiguracionDiaService:
         return resultado
 
 
+    @classmethod
+    def replicarDiaLaboral(cls, replicacion, usuario):
+
+        with transaction.atomic():
+            DiaLaboralValidator.validarReplicacionDialaboral(replicacion)
+            print(replicacion)
+
+            configuraciones = (
+                replicacion.dia_laboral_origen.configuraciones_registro
+            )
+
+            print(configuraciones)
+
+            for dia_numero in replicacion.dias_destino:
+                dia_replicado = SimpleNamespace(
+                    periodo_id=replicacion.periodo_id,
+                    dia_numero=dia_numero, # es klo unico que relamtne es diferente
+                    hora_ini=replicacion.dia_laboral_origen.hora_inicio,
+                    hora_fin=replicacion.dia_laboral_origen.hora_fin,
+                    configuraciones=[
+                        SimpleNamespace(
+                            id_tipo_atencion=config.tipo_atencion_id,
+                            cupos=config.cupos,
+                            duracion=config.duracion_minutos,
+                            orden=config.orden
+                        )
+                        for config in configuraciones
+                    ]
+                )
+
+                print(dia_replicado)
+
+                ConfiguracionDiaService.crear_dia_laboral(
+                    dia_replicado,
+                    usuario
+                )
+
+
+
+            return True

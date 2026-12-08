@@ -259,11 +259,10 @@ class PeriodoLaboralService :
 
  
     @staticmethod
-    def obtener_dias_configurados(id_periodo):
+    def obtener_dias_configurados(periodo):
         dias_laborales = (
-            Dia_laboral.objects
+            periodo.dias_laborales
             .filter(
-                periodo_laboral_id=id_periodo,
                 estado=EstadoRegistro.ACTIVO
             )
             .select_related(
@@ -288,6 +287,8 @@ class PeriodoLaboralService :
             .order_by("dia_semana")
         )
         return dias_laborales
+
+
 
     
     @staticmethod
@@ -411,7 +412,7 @@ class PeriodoLaboralService :
     def construir_dias_semana_ui(id_periodo):
 
         periodo = PeriodoLaboralService.obtener_periodo_laboral(id_periodo)
-        dias_laborales_qs = PeriodoLaboralService.obtener_dias_configurados(id_periodo)
+        dias_laborales_qs = PeriodoLaboralService.obtener_dias_configurados(periodo)
         # Convertir queryset a mapa:
         # {1: objeto_lunes, 5: objeto_viernes}
         dias_map = {
@@ -626,6 +627,70 @@ class PeriodoLaboralService :
     
     @staticmethod
     def _analizarImpactoEdicionPeriodoLaboral(periodo_front, periodo_registro):
+        from rrhh.models import PersonalSalud
+
+
+        def _construir_mensaje_impacto_periodo(
+            periodo_registro,
+            impacto_personal=None,
+            impacto_ampliacion=None,
+            impacto_reduccion=None
+        ):
+            mensajes = [
+                f"El período afectado {periodo_registro}"
+            ]
+
+            # Cambio de profesional
+            if impacto_personal:
+                mensajes.extend([
+                    "<strong>Cambio de profesional</strong>",
+                    (
+                        f"Profesional: <strong>{impacto_personal['personal_anterior']}</strong> "
+                        f"<i class='bi bi-arrow-right'></i> "
+                        f"<strong>{impacto_personal['personal_nuevo']}</strong>."
+                    ),
+                    (
+                        f"Se actualizarán <strong>{impacto_personal['cupos_actualizar']}</strong> "
+                        f"cupos, con "
+                        f"<strong>{impacto_personal['citas_asociadas']}</strong> "
+                        f"citas asociadas.<br>"
+                    ),
+                ])
+
+            # Ampliación
+            if impacto_ampliacion:
+                mensajes.extend([
+                    "<strong>Ampliación de período</strong>",
+                    *impacto_ampliacion["mensajes_ampliacion"],
+                    (
+                        f"Total de ampliación: "
+                        f"<strong>{impacto_ampliacion['dias_ampliados']}</strong> días | "
+                        f"<strong>{impacto_ampliacion['total_cupos']}</strong> cupos adicionales."
+                    ),
+                ])
+
+            # Reducción
+            if impacto_reduccion:
+                mensajes.extend([
+                    "<strong>Reducción de período</strong>",
+                    *impacto_reduccion["mensajes_reduccion"],
+                    (
+                        f"Total de reducción: <strong>{impacto_reduccion['dias_reducidos']}</strong> días | "
+                        f"<strong>{impacto_reduccion['cupos_afectados']}</strong> cupos afectados."
+                    ),
+                    (
+                        f"<strong>{impacto_reduccion['citas_afectadas']}</strong> citas afectadas. "
+                        "Estas citas deberán ser reprogramadas. <br>"
+                    ),
+                ])
+
+            mensajes.append("<strong>¿Desea continuar con los cambios?</strong>")
+
+            return {
+                "titulo": "Modificación de período laboral",
+                "mensajes": mensajes
+            }
+
 
         # notificar que desactvar un perido afecta citas 
         if  periodo_front.estado is False and periodo_registro.estado == EstadoRegistro.ACTIVO:
@@ -668,32 +733,20 @@ class PeriodoLaboralService :
         fecha_inicial = fechas.get('fecha_inicial')
         fecha_final = fechas.get('fecha_final')
 
+        impacto_ampliacion = {}
+        impacto_reduccion = {}
+        impacto_personal = {}
+
         #AMPLIACION 
         # verificamos si amplacion juntas, me refiero a ver si no choca las podemos validar jutnas entonce
         
         if fecha_inicial['tipo'] == TipoCambioFechaPeriodo.AMPLIACION or fecha_final['tipo'] == TipoCambioFechaPeriodo.AMPLIACION:
-            #ahora si validamos el periodo completo con ORM
-            conflicto = (
-                Periodo_laboral.objects
-                .filter(
-                    personal_salud__id=periodo_front.personal_id,
-                    jornada_laboral__id=periodo_front.jornada_id,
-                    estado=EstadoRegistro.ACTIVO,
-                    fecha_inicio__lte=periodo_front.fecha_final,
-                    fecha_fin__gte=periodo_front.fecha_inicio
-                )
-                .exclude(id=periodo_front.id)
-                .exists()
-            )
 
-            if conflicto:
-                raise ValidationError(
-                        "No es posible ampliar el período laboral "
-                        "porque invade otro período existente."
-                    )
-            mensajes_ampliacion = []
-            dias_ampliados  =0
-            total_cupos = 0
+            impacto_ampliacion = {
+                "mensajes_ampliacion": [],
+                "dias_ampliados": 0,
+                "total_cupos": 0
+            }
 
             # Ampliación fecha inicial
             if fecha_inicial['tipo'] == TipoCambioFechaPeriodo.AMPLIACION:
@@ -704,10 +757,10 @@ class PeriodoLaboralService :
                     fecha_fin=fecha_inicial['fecha_original'] - timedelta(days=1)
                 )
 
-                total_cupos += cupos
-                dias_ampliados += int(fecha_inicial.get('dias', 0))
+                impacto_ampliacion["total_cupos"] += cupos
+                impacto_ampliacion["dias_ampliados"] += int(fecha_inicial.get('dias', 0))
 
-                mensajes_ampliacion.append(
+                impacto_ampliacion["mensajes_ampliacion"].append(
                     f"La fecha inicial fue ampliada "
                     f"{fecha_inicial['dias']} días."
                 )
@@ -722,45 +775,36 @@ class PeriodoLaboralService :
                     fecha_fin=fecha_final['fecha_nueva']
                 )
 
-                total_cupos += cupos
-                dias_ampliados += int(fecha_final.get('dias', 0))
+                impacto_ampliacion["total_cupos"] += cupos
+                impacto_ampliacion["dias_ampliados"] += int(fecha_final.get('dias', 0))
 
-                mensajes_ampliacion.append(
+                impacto_ampliacion["mensajes_ampliacion"].append(
                     f"La fecha final fue ampliada "
                     f"{fecha_final['dias']} días."
                 )
-
-
-            return {
-                'titulo': 'Ampliación de período',
-                'mensajes': [
-                    f"El período afectado {periodo_registro}",
-                    *mensajes_ampliacion,
-                    (
-                        f"Total de ampliación: "
-                        f"<strong>{dias_ampliados}</strong> días | "
-                        f"<strong>{total_cupos}</strong> cupos adicionales"
-                    ),
-                    "<strong>¿Desea continuar con los cambios?</strong>",
-                ]
-            }
-                    
-            
+  
             
         if fecha_inicial['tipo'] == TipoCambioFechaPeriodo.REDUCCION or fecha_final['tipo'] == TipoCambioFechaPeriodo.REDUCCION:
-            dias_reducidos = 0
-            mensajes_reduccion = []
-            rangos_reducidas =[]
+            
+            
+            impacto_reduccion = {
+                        "mensajes_reduccion": [],
+                        "dias_reducidos": 0,
+                        "cupos_afectados": 0,
+                        "citas_afectadas": 0,
+                    }
 
-
+            rangos_reduccion = []
+            
             # reducción fecha inicial
             if fecha_inicial['tipo'] == TipoCambioFechaPeriodo.REDUCCION:
-                dias_reducidos += int(fecha_inicial.get('dias', 0))
-                rangos_reducidas.append((
+                impacto_reduccion["dias_reducidos"] += int(fecha_inicial.get('dias', 0))
+                rangos_reduccion.append((
                     fecha_inicial['fecha_original'],
                     fecha_inicial['fecha_nueva'] - timedelta(days=1)
                 ))
-                mensajes_reduccion.append(
+
+                impacto_reduccion["mensajes_reduccion"].append(
                     (
                         f"La fecha inicial fue reducida "
                         f"{fecha_inicial['dias']} días."
@@ -769,41 +813,60 @@ class PeriodoLaboralService :
 
             # reducción fecha final
             if fecha_final['tipo'] == TipoCambioFechaPeriodo.REDUCCION:
-                dias_reducidos += int(fecha_final.get('dias', 0))
-                rangos_reducidas.append((
+                impacto_reduccion["dias_reducidos"] += int(fecha_final.get('dias', 0))
+                rangos_reduccion.append((
                     fecha_final['fecha_nueva'] + timedelta(days=1),
                     fecha_final['fecha_original']
                 ))
-                mensajes_reduccion.append(
+                impacto_reduccion["mensajes_reduccion"].append(
                     (
                         f"La fecha final fue reducida "
                         f"{fecha_final['dias']} días."
                     )
                 )
 
+            cupos = PeriodoLaboralService.obtener_cupos_historial_actual_periodo_reduccion(periodo_registro, rangos_reduccion)
+            impacto_reduccion["cupos_afectados"], impacto_reduccion["citas_afectadas"]=PeriodoLaboralService.analizar_impacto_reduccion_periodo(cupos)
 
-            cupos = PeriodoLaboralService.obtener_cupos_historial_actual_periodo_reduccion(periodo_registro, rangos_reducidas)
-            cupos_afectados, citas_afectadas=PeriodoLaboralService.analizar_impacto_reduccion_periodo(cupos)
 
-            return {
-                'titulo': 'Reducción de período',
-                'mensajes': [
-                    f"El período afectado {periodo_registro}",
-                    *mensajes_reduccion,
+        # Cambio de profesional
+        if periodo_front.personal_id != periodo_registro.personal_salud_id:
+
+            rangos_reduccion = [
                     (
-                        f"Total de reducción: "
-                        f"<strong>{dias_reducidos}</strong> días | "
-                        f"<strong>{cupos_afectados}</strong> cupos afectados"
-                    ),
-                    (
-                        f"Se encontraron <strong>{citas_afectadas}</strong> citas afectadas. "
-                        f"Estas citas deberán ser reprogramadas."
-                    ),
-                    "<strong>¿Desea continuar con los cambios?</strong>",
+                        periodo_registro.fecha_inicio,
+                        periodo_registro.fecha_fin
+                    )
                 ]
+    
+            cupos = PeriodoLaboralService.obtener_cupos_historial_actual_periodo_reduccion(
+                periodo_registro,
+                rangos_reduccion
+            )
+
+            cupos_afectados, citas_afectadas = (
+                PeriodoLaboralService.analizar_impacto_reduccion_periodo(cupos)
+            )
+
+
+            impacto_personal = {
+                "personal_anterior": periodo_registro.personal_salud,
+                "personal_nuevo": PersonalSalud.objects.get(
+                    id=periodo_front.personal_id
+                ),
+                "cupos_actualizar": cupos_afectados,
+                "citas_asociadas": citas_afectadas,
             }
+                    
+
+
         
-        return None
+        return _construir_mensaje_impacto_periodo(
+            periodo_registro,
+            impacto_personal,
+            impacto_ampliacion,
+            impacto_reduccion
+        )
 
 
     @staticmethod
@@ -975,7 +1038,38 @@ class PeriodoLaboralService :
             estado=EstadoRegistro.ACTIVO
         ).select_related("dia_laboral", "tipo_atencion")
 
+
+        # Obtener IDs de los días laborales nuevos.
+        dias_nuevos_ids = [
+            dia.pk for dia in dias_nuevos_por_semana.values()
+        ]
+
+        # Recuperar días laborales con sus configuraciones activas.
+        dias_nuevos = Dia_laboral.objects.filter(
+            id__in=dias_nuevos_ids
+        ).prefetch_related(
+            Prefetch(
+                "configuraciones_cupo",
+                queryset=Configuracion_cupo.objects.filter(
+                    estado=EstadoRegistro.ACTIVO
+                ).select_related("tipo_atencion"),
+                to_attr="configuraciones_activas"
+            )
+        )
+
+        # Reconstruir el diccionario con las instancias preparadas.
+        dias_nuevos_por_semana = {
+            dia.dia_semana: dia
+            for dia in dias_nuevos
+        }
+
+
         return configuraciones_nuevas, dias_nuevos_por_semana
+
+
+
+
+
 
 
     def _reasignar_cupos_configuraciones(cupos_trasladar, configuraciones_nuevas):
@@ -1074,7 +1168,7 @@ class PeriodoLaboralService :
                     nuevo_periodo.fecha_fin
                 )
             ]
-
+     
             cupos_trasladar = PeriodoLaboralService.obtener_cupos_historial_actual_periodo_reduccion(
                 periodo_afectado,
                 rangos_reduccion
@@ -1089,6 +1183,7 @@ class PeriodoLaboralService :
             # Generar cupos del tramo anterior al inicio original.
             fecha_fin_generacion = fecha_inicio_original - timedelta(days=1)
 
+            
             PeriodoLaboralService.generar_cupos_dias_laborales(
                 periodo=nuevo_periodo,
                 dias_laborales=dias_nuevos_por_semana,
@@ -1133,6 +1228,7 @@ class PeriodoLaboralService :
                 rangos_reduccion
             )
 
+            
             # Reasignar cupos a las nuevas configuraciones.
             PeriodoLaboralService._reasignar_cupos_configuraciones(
                 cupos_trasladar=cupos_trasladar,
@@ -1149,7 +1245,6 @@ class PeriodoLaboralService :
                 fecha_fin=nuevo_periodo.fecha_fin,
                 usuario=usuario
             )
-
 
             return True
         
@@ -1369,7 +1464,13 @@ class PeriodoLaboralService :
 
             periodo = Periodo_laboral.objects.create(**kwargs)
             return periodo
-            
+
+        def cambiar_personal_salud_cupos(periodo_registro, personal_salud_nuevo):
+            Cupo_agenda.objects.filter(
+                configuracion_cupo__dia_laboral__periodo_laboral=periodo_registro
+            ).update(
+                personal_salud=personal_salud_nuevo
+            )
 
         # inicio del metodo
         periodo_registro = None
@@ -1394,7 +1495,7 @@ class PeriodoLaboralService :
                     periodo_afectado.fecha_fin
                 )
                 
-        #pa crear
+            #pa crear
             if not resultado :
                 with transaction.atomic():
                     personal = PersonalSalud.objects.select_for_update().get(
@@ -1474,16 +1575,17 @@ class PeriodoLaboralService :
                             "No se pudo determinar una operación válida para el solapamiento."
                         )
                     
+                    
         elif periodo_registro: #editar
 
             #bloyquemos el personal para evitar que otro usuario modifique el registro mientras se procesa la edición
             with transaction.atomic():
+                # ya sea el duenio original o el duenio nuevo se bloquea
                 personal = PersonalSalud.objects.select_for_update().get(
                     id=periodo_front.personal_id
                 )
 
                 periodo_registro = PeriodoLaboralService.obtener_periodo_laboral(periodo_front.id, bloquear=True, enriquecer=True)
-
 
 
                 #compoirbar si  mientras el usaurios decidia el registro fue modificado 
@@ -1516,6 +1618,7 @@ class PeriodoLaboralService :
                         dia.dia_semana: dia
                         for dia in periodo_registro.dias_laborales_activos
                     }
+
 
                 if fecha_inicial['tipo'] == TipoCambioFechaPeriodo.AMPLIACION or fecha_final['tipo'] == TipoCambioFechaPeriodo.AMPLIACION:
                     # Procesar ampliaciones
@@ -1630,14 +1733,23 @@ class PeriodoLaboralService :
                             ["estado", "modificado_por", "fecha_modificado"]
                         )
 
+                cambio_personal = (
+                    periodo_front.personal_id != periodo_registro.personal_salud_id
+                )
 
+                if cambio_personal:
+                    cambiar_personal_salud_cupos(
+                        periodo_registro,
+                        personal
+                    )
+                    periodo_registro.personal_salud = personal
+
+                # Actualizar fechas y demás campos.
                 periodo_registro.fecha_inicio = periodo_front.fecha_inicio
                 periodo_registro.fecha_fin = periodo_front.fecha_final
                 periodo_registro.modificado_por = usuario
                 periodo_registro.save()
-                return True
-
                 
-            # return actualizar_periodo(periodo_registro, resultado)
-
+                return True
+            
         return False

@@ -3,9 +3,10 @@ from django.core.exceptions import ValidationError
 
 
 
-def validar_entero_positivo(valor, nombre_campo="campo"):
+def validar_entero_positivo(valor, nombre_campo="campo", minimo=1):
     """
-    Validador genérico para asegurar que un valor sea un entero >= 1.
+    Validador genérico para asegurar que un valor sea un entero
+    mayor o igual al mínimo indicado.
     Convierte automáticamente desde string si viene de request.GET.
     """
 
@@ -19,9 +20,11 @@ def validar_entero_positivo(valor, nombre_campo="campo"):
     except (TypeError, ValueError):
         raise ValueError(f"{nombre_campo}: Debe ser un número entero válido.")
 
-    # 3. Validar rango (>= 1)
-    if valor < 1:
-        raise ValidationError(f"{nombre_campo}: El valor debe ser mayor o igual a 1.")
+    # 3. Validar rango
+    if valor < minimo:
+        raise ValidationError(
+            f"{nombre_campo}: El valor debe ser mayor o igual a {minimo}."
+        )
 
     return valor
 

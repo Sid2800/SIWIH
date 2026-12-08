@@ -4,6 +4,19 @@ document.addEventListener('DOMContentLoaded', function () {
     //#region  Listener Generales
     const contenedorTarjetasDias = document.querySelector(".contenedor-dias-semana");
 
+    const diasSemana = JSON.parse(
+        document.getElementById("dias-semana-data").textContent
+    );
+
+    const diasOrigen = diasSemana.filter(
+        dia => dia.configurado && !dia.quirurgico
+    );
+
+    const diasDestino = diasSemana.filter(
+        dia => !dia.configurado &&
+            !dia.quirurgico
+    );
+
     contenedorTarjetasDias.addEventListener("click", async function (e) {
         const tarjeta = e.target.closest(".configurar-periodo-dia-tarjeta");
 
@@ -70,6 +83,38 @@ document.addEventListener('DOMContentLoaded', function () {
 
 
         
+    });
+
+
+    document.getElementById(
+        "btn-replicar-configuracion"
+    ).addEventListener("click", async () => {
+
+        const contexto = {
+            personal_clinico: contextoAgenda.personalClinicoNombre,
+            periodo: contextoAgenda.periodoTexto,
+            jornada: contextoAgenda.jornada.nombre,
+        }
+
+
+        const replicado = await ManejarReplicacionDiaLaboral.open({
+            periodoId: contextoAgenda.periodoId,
+            diasOrigen: diasOrigen,
+            diasDestino: diasDestino,
+            contexto: contexto
+        });
+
+        if (!replicado) return;
+
+        toastr.success(
+            "Configuración replicada correctamente.",
+            "Proceso realizado",
+            {
+                timeOut: 1000,
+                onHidden: () => window.location.reload()
+            }
+        );
+
     });
     //#endregion
 

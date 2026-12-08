@@ -5,7 +5,7 @@ document.addEventListener("DOMContentLoaded", () => {
    const estado = {
       idPersonal: idPersonal,
       calendario: null,
-      fecha: new Date(2026,11,2),
+      fecha: new Date(),
       fechaSeleccionada: null,
       personalSalud: null,
       entries: [],
@@ -16,6 +16,10 @@ document.addEventListener("DOMContentLoaded", () => {
          fin: null,
          mes: null,
          anio: null,
+      },
+      rangoHorario: {
+         horaInicio: 7,
+         horaFin: 13,
       }
    };
 
@@ -48,7 +52,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
       establecerValoresIniciales();
 
-      await cargarAgenda();
+      await actualizarAgenda();
 
    }
 
@@ -85,12 +89,26 @@ document.addEventListener("DOMContentLoaded", () => {
          
          navigation: true,
 
-         onDateChange: function(fecha) {
-
+         onDateChange: async function(fecha) {
             estado.fecha = fecha;
+            await actualizarAgenda();
 
-            cargarAgenda();
+         },
 
+         onRefresh: async function() {
+
+            const ahora = Date.now();
+
+            if (ahora - estado.ultimaActualizacion < 2000) {
+               toastr.info(
+                     "Espera unos segundos antes de volver a actualizar."
+               );
+               return;
+            }
+
+            estado.ultimaActualizacion = ahora;
+
+            await actualizarAgenda(true);
          },
 
 
@@ -240,7 +258,7 @@ document.addEventListener("DOMContentLoaded", () => {
          estado.rangoDatos.mes = null;
          estado.rangoDatos.anio = null;
 
-         cargarAgenda();
+         actualizarAgenda();
 
       };
 
@@ -259,11 +277,11 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             estado.fecha = selectedDates[0];
+
             estado.calendario.cambiarFecha(
                estado.fecha
             );
 
-            cargarAgenda();
          }
       );
 
@@ -394,15 +412,17 @@ document.addEventListener("DOMContentLoaded", () => {
 
    }
 
-   async function cargarAgenda() {
+   async function actualizarAgenda(forzar = false) {
 
-      if (!requiereCargarAgenda(estado.fecha)) {
+      if (!forzar && !requiereCargarAgenda(estado.fecha)) {
          return;
       }
 
       if (!estado.idPersonal){
          return;
       }
+
+      estado.cargandoAgenda = true;
 
       try {
 
@@ -428,10 +448,14 @@ document.addEventListener("DOMContentLoaded", () => {
          estado.entries = data.entries;
          estado.filtros_tipos_atencion = data.opciones_tipos_atencion;
          estado.rangoDatos = rango;
+         estado.rangoHorario = data.rangoHorario;
+
 
          if (Array.isArray(data.workingDays) && data.workingDays.length > 0) {
             estado.calendario.cambiarDiasLaborales(data.workingDays);
          }
+
+         
 
          /// actualizar los filtros de tipo de atención en la interfaz
          renderizarFiltrosTipoAtencion();
@@ -452,7 +476,10 @@ document.addEventListener("DOMContentLoaded", () => {
          toastr.error(
             "No se pudo cargar la agenda médica."
          );
+      } finally {
+         estado.cargandoAgenda = false;
       }
+         
 
    }
 
@@ -515,6 +542,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
 
       // ACTUALIZAR CALENDARIO
+      estado.calendario.cambiarHorario({
+         startHour: estado.rangoHorario.horaInicio,
+         endHour: estado.rangoHorario.horaFin
+      });
       estado.calendario.cambiarEntries(entriesFiltradas);
       estado.calendario.actualizar();
 

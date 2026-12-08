@@ -1334,10 +1334,11 @@ font-size: 1.6rem;
 .modal-procesos-tabla thead th ,
 .tabla-mantenimiento thead th {
    text-align: left;
-   padding: .3rem 0;
+   padding: .5rem .9rem;
    border-bottom: .3rem solid #ccc;
    font-weight: 700;
    font-size: 1.5rem;
+   text-transform: capitalize;
    font-family: var(--fuenteTablaTitulo);
    color: var(--negro);
 }
@@ -1355,7 +1356,7 @@ font-size: 1.6rem;
 .modal-procesos-tabla tbody td ,
 .tabla-mantenimiento tbody td {
    font-family: var(--fuenteTablaCuerpo);
-   padding: .6rem .4rem;
+   padding: .8rem .4rem;
    border-bottom: .15rem solid #ccc;
    text-transform: uppercase;
 }
@@ -1418,6 +1419,19 @@ font-size: 1.6rem;
    cursor: pointer;
    transition: background-color 0.15s ease, transform 0.1s ease;
 }
+
+.btn-modal-duplicados-ver-registro{
+   width: auto;
+   text-decoration: none;
+}
+
+/* oculta un columna por espacio */
+#duplicadosTablaModalHead th:nth-child(3),
+#duplicadosTablaModalBody td:nth-child(3) {
+   display: none !important;
+}
+
+
 
 .datatable-agenda-boton{
    padding-top: .7rem;
@@ -1520,6 +1534,17 @@ font-size: 1.6rem;
       font-size: 1.3rem;
       gap: 1rem;
       font-weight: bold;
+   }
+
+   /* oculta un columna por espacio */
+   #duplicadosTablaModalHead th:nth-child(3),
+   #duplicadosTablaModalBody td:nth-child(3) {
+      display: table-cell !important;
+   }
+
+   .btn-modal-duplicados-ver-registro{
+      padding: .6rem;
+      width: auto;
    }
 
 }
@@ -2846,6 +2871,7 @@ select[disabled] {
 .modalDefuncionCampos,
 .modalObitoCampos,
 .modalPeriodoLaboralCampos,
+.modalDiaLaboralReplicarCampos,
 .modalDiaLaboralCampos,
 .modalDiaLaboralControlesCupos,
 .modalDiaLaboralContenedorCupos,
@@ -5037,6 +5063,7 @@ fieldset.referenciaRespuestaSeguimiento.ajustado {
 
 
 .modal-dato-label{
+   text-transform: capitalize;
    font-weight: 400;
    color: var(--colorInputReadonlyTexto);
    opacity: .8;
@@ -5519,8 +5546,47 @@ fieldset.referenciaRespuestaSeguimiento.ajustado {
    grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
    gap: 1.4rem;
    justify-items: center;
+   align-items: center;
    padding: .5rem;
 }
+
+.configurarPeriodoCabeceraDiasSemana{
+   display: flex;
+   flex-direction: column;
+   padding: .3rem;
+   justify-content: center;
+}
+
+.configurarPeriodoCabeceraDiasSemana span{
+   font-weight: 600;
+   letter-spacing: .1rem;
+}
+
+.configurarPeriodoCabeceraDiasSemana .btn-replicar-configuracion{
+   margin: 1rem;
+   width: auto;
+   column-gap: 1rem;
+}
+
+
+
+@media (min-width: 36rem) {
+   .configurarPeriodoCabeceraDiasSemana{
+      flex-direction: row;
+      justify-content: space-between;
+   }
+
+   .configurarPeriodoCabeceraDiasSemana span{
+      display: flex;
+      align-items: center;
+   }
+
+   .configurarPeriodoCabeceraDiasSemana .btn-replicar-configuracion{
+      margin: 0 1rem;
+   }
+}
+
+
 
 .configurar-periodo-dia-tarjeta{
    padding: .8rem .8rem 1rem .8rem;
@@ -5778,10 +5844,10 @@ fieldset.referenciaRespuestaSeguimiento.ajustado {
 }
 
 .tabla-estatica-columna-limitada{
-    max-width: 2rem;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+   max-width: 2rem;
+   white-space: nowrap;
+   overflow: hidden;
+   text-overflow: ellipsis;
 }
 
 
@@ -10553,8 +10619,62 @@ form.equipos-catalogo__buscador {
 
 
 .datatable-ausencia-tipo {
-    display: inline-block;
-    padding-left: .8rem;
-    border-left: .4rem solid #adb5bd;
-    font-weight: 500;
+   display: inline-block;
+   padding-left: .8rem;
+   border-left: .4rem solid var(--color-gris);
+   font-weight: 500;
 }
+
+
+/*  MODAL  CONFIGURAR DIA LABORAL */
+
+
+.modalDiaLaboralReplicar_diasDestino{
+   max-width: 100%;
+   min-width: 0;
+   border-radius: .6rem;
+   padding: 1rem 10px 1.5rem 1.2rem;
+   display: flex;
+   flex-direction: column;
+   row-gap: .6rem;
+   border: 1px solid #ccc;
+}
+
+.modalDiaLaboralReplicar_diasDestino-titulo{
+   display: flex;
+   justify-content: center;
+   align-items: center;
+   column-gap: .8rem;
+   text-transform: uppercase;
+   font-weight: 600;
+   font-size: 1.6rem;
+   letter-spacing: .03em;
+   border-bottom: 1.5px solid var(--color-borde-suave);
+   margin-bottom: .7rem;
+   padding: .3rem .4rem .7rem;
+}
+
+.modalDiaLaboralReplicar_diasDestino-titulo i{
+   color: cadetblue;
+   font-size: 1.8rem;
+}
+
+.modalDiaLaboralReplicar_diasDestino-opciones{
+   display: flex;
+   flex-wrap: wrap;
+   padding: 1rem .5rem;
+   column-gap: 4rem;
+   row-gap: 2rem;
+}
+
+.ck-formulario:has(.ck-formulario__checkbox:checked) .ck-formulario__label {
+   color: var(--negro-suave);
+}
+
+@media (min-width: 36rem) {
+   .modalDiaLaboralReplicar_diasDestino-opciones{
+      padding: 1rem 3rem;
+
+   }
+}
+
