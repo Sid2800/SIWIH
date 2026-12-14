@@ -1991,6 +1991,11 @@ class VisitaPreventiva(models.Model):
     )
     # Deja ver en el calendario que esa fecha no es la que salio del calculo.
     movida_a_mano = models.BooleanField(default=False, editable=False)
+    # El dia que le toco por primera vez, antes de que el arrastre la corriera.
+    # Se escribe una sola vez y no se vuelve a tocar: si el arrastre solo
+    # moviera la fecha, un mes de atraso se leeria como "programado para hoy"
+    # y nadie responderia por el.
+    fecha_original = models.DateField(null=True, blank=True, editable=False)
     observaciones = models.CharField(max_length=250, blank=True)
 
     class Meta:
@@ -2032,6 +2037,13 @@ class VisitaPreventiva(models.Model):
     @property
     def esta_pendiente(self):
         return self.estado == EstadoVisitaPreventiva.PROGRAMADA
+
+    @property
+    def dias_arrastrada(self):
+        """Cuantos dias lleva corrida por no haberse hecho; 0 si nunca."""
+        if not self.fecha_original:
+            return 0
+        return max(0, (self.fecha_programada - self.fecha_original).days)
 
     @property
     def esta_atrasada(self):

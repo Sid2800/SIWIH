@@ -309,6 +309,48 @@ def omitir_visita(visita, motivo):
     return visita
 
 
+@transaction.atomic
+def arrastrar_pendientes(hoy=None):
+    """Pasa a hoy toda visita programada que ya vencio. Devuelve cuantas movio.
+
+    Lo llaman el panel y el calendario al abrirse: no hay tarea programada
+    porque el hospital no tiene planificador, y como el calculo es una resta
+    de fechas, tres dias sin que nadie entre se recuperan completos en la
+    siguiente visita.
+
+    La fecha original se escribe solo la primera vez. Es lo que impide que un
+    mes de atraso se convierta en "programado para hoy".
+
+    No es una accion de nadie sobre el trabajo de otro, asi que no se filtra
+    por area: recorre todas. Tampoco regenera el plan, porque mover un atraso
+    no es motivo para recalcular las visitas futuras, y no marca la visita
+    como movida a mano, porque esa marca dice que lo decidio una persona.
+    """
+    hoy = hoy or timezone.localdate()
+
+    vencidas = VisitaPreventiva.objects.filter(
+        estado=EstadoVisitaPreventiva.PROGRAMADA,
+        fecha_programada__lt=hoy,
+    ).select_related("plan")
+
+    movidas = 0
+
+    for visita in vencidas:
+        if visita.fecha_original is None:
+            visita.fecha_original = visita.fecha_programada
+
+        # Cae en hoy y no en "ayer + 1": si nadie abrio el panel en varios
+        # dias, igual debe quedar al dia. Si hoy es fin de semana y el plan
+        # no lo trabaja, pasa al lunes.
+        visita.fecha_programada = corresponde_dia_habil(
+            hoy, visita.plan.trabaja_fines_de_semana
+        )
+        visita.save(update_fields=["fecha_programada", "fecha_original"])
+        movidas += 1
+
+    return movidas
+
+
 @dataclass(frozen=True)
 class DiaDelCalendario:
     """Lo que hay que mostrar de un dia, ya resuelto."""

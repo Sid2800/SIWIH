@@ -59,6 +59,7 @@ from .permisos import areas_visibles, puede_ver_calendario_de
 from .services import actividades_service
 from .services.area_service import usuarios_en_areas
 from .services.calendario_service import (
+    arrastrar_pendientes,
     calendario_de,
     crear_plan,
     mover_visita,
@@ -123,6 +124,9 @@ def panel_mantenimiento(request):
     diez en diez lo esconde.
     """
     hoy = timezone.localdate()
+    # Antes de leer nada: lo que no se hizo ayer pasa a hoy, y la lista de
+    # atrasadas se arma ya con las fechas puestas al dia.
+    arrastrar_pendientes(hoy)
     # None es "sin filtro" (quien ve todas las areas); () es una cola vacia.
     areas = areas_visibles(request.user)
     atrasadas = visitas_atrasadas(areas=areas)
@@ -230,6 +234,8 @@ def calendario_mantenimiento(request):
     desplegable.
     """
     hoy = timezone.localdate()
+    # Mismo motivo que en el panel: el mes se dibuja con las fechas al dia.
+    arrastrar_pendientes(hoy)
     primero = _mes_pedido(request, hoy)
     siguiente = _mes_vecino(primero, 1)
     ultimo = siguiente - timedelta(days=1)

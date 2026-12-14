@@ -25,6 +25,7 @@ from servicio.models import Unidad
 
 from .services import actividades_service
 from .services.calendario_service import (
+    arrastrar_pendientes,
     crear_plan,
     mover_visita,
     omitir_visita,
@@ -2685,32 +2686,35 @@ class AislamientoPorAreaTests(TestCase):
 
     def test_el_panel_solo_cuenta_lo_de_su_grupo(self):
         self.client.force_login(self.usuario_soporte)
+        # El panel arrastra lo vencido a hoy antes de listar, de modo que lo
+        # que ayer era atraso se ve ahora entre las proximas, con su fecha
+        # original. El aislamiento por area se comprueba sobre esa lista.
         respuesta = self.client.get(reverse("panel_mantenimiento_equipos"))
-        self.assertNotIn(self.visita_de_biomedico, respuesta.context["atrasadas"])
-        self.assertNotIn(self.visita_sin_area, respuesta.context["atrasadas"])
-        self.assertIn(self.visita_de_soporte, respuesta.context["atrasadas"])
+        self.assertNotIn(self.visita_de_biomedico, respuesta.context["proximas"])
+        self.assertNotIn(self.visita_sin_area, respuesta.context["proximas"])
+        self.assertIn(self.visita_de_soporte, respuesta.context["proximas"])
 
     def test_el_panel_del_grupo_ve_a_las_dos_ramas(self):
         self.client.force_login(self.usuario_mantenimiento)
         respuesta = self.client.get(reverse("panel_mantenimiento_equipos"))
-        self.assertIn(self.visita_de_biomedico, respuesta.context["atrasadas"])
-        self.assertNotIn(self.visita_de_soporte, respuesta.context["atrasadas"])
+        self.assertIn(self.visita_de_biomedico, respuesta.context["proximas"])
+        self.assertNotIn(self.visita_de_soporte, respuesta.context["proximas"])
 
     def test_quien_no_tiene_area_ve_el_panel_vacio(self):
         self.client.force_login(self.usuario_sin_area)
         respuesta = self.client.get(reverse("panel_mantenimiento_equipos"))
-        self.assertEqual(list(respuesta.context["atrasadas"]), [])
+        self.assertEqual(list(respuesta.context["proximas"]), [])
 
     def test_el_admin_ve_todo_en_el_panel(self):
         self.client.force_login(self.usuario_admin)
         respuesta = self.client.get(reverse("panel_mantenimiento_equipos"))
-        atrasadas = list(respuesta.context["atrasadas"])
+        proximas = list(respuesta.context["proximas"])
         for visita in (
             self.visita_de_biomedico,
             self.visita_de_soporte,
             self.visita_sin_area,
         ):
-            self.assertIn(visita, atrasadas)
+            self.assertIn(visita, proximas)
 
     def test_el_listado_de_ordenes_solo_trae_las_de_su_area(self):
         def orden_para(visita, creador):
@@ -2937,3 +2941,92 @@ class AislamientoPorAreaTests(TestCase):
         )
         self.assertIn(doble, respuesta.context["responsables"])
         self.assertEqual(respuesta.context["responsable_elegido"], doble)
+
+
+class ArrastreDeVisitasTests(TestCase):
+    """Lo no realizado pasa al dia siguiente sin perder de donde venia."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.usuario = User.objects.create_superuser(
+            username="zz_arrastre",
+            password="clave-de-prueba",
+        )
+        cls.dispositivo = _dispositivo_de_prueba(cls.usuario)
+
+    def _visita(self, fecha, fines_de_semana=True, realizada=False):
+        plan = PlanMantenimiento.objects.create(
+            dispositivo=self.dispositivo,
+            responsable=self.usuario,
+            frecuencia_meses=6,
+            fecha_inicio=fecha,
+            trabaja_fines_de_semana=fines_de_semana,
+            creado_por=self.usuario,
+        )
+        # Se crea la fila a mano y no con crear_plan: lo que se prueba es el
+        # arrastre, no el calendario que el plan dibuja alrededor.
+        if realizada:
+            return VisitaPreventiva.objects.create(
+                plan=plan,
+                fecha_programada=fecha,
+                estado=EstadoVisitaPreventiva.REALIZADA,
+                fecha_realizada=fecha,
+            )
+        return VisitaPreventiva.objects.create(plan=plan, fecha_programada=fecha)
+
+    def test_lo_no_realizado_pasa_al_dia_siguiente(self):
+        visita = self._visita(fecha=datetime.date(2026, 12, 1))
+        arrastrar_pendientes(hoy=datetime.date(2026, 12, 2))
+        visita.refresh_from_db()
+        self.assertEqual(visita.fecha_programada, datetime.date(2026, 12, 2))
+
+    def test_la_fecha_original_no_cambia_al_arrastrar_dos_veces(self):
+        # Review Focus 3.
+        visita = self._visita(fecha=datetime.date(2026, 12, 1))
+        arrastrar_pendientes(hoy=datetime.date(2026, 12, 2))
+        arrastrar_pendientes(hoy=datetime.date(2026, 12, 3))
+        visita.refresh_from_db()
+        self.assertEqual(visita.fecha_original, datetime.date(2026, 12, 1))
+        self.assertEqual(visita.dias_arrastrada, 2)
+
+    def test_varios_dias_sin_abrir_llegan_a_hoy_de_una_vez(self):
+        visita = self._visita(fecha=datetime.date(2026, 12, 1))
+        movidas = arrastrar_pendientes(hoy=datetime.date(2026, 12, 4))
+        visita.refresh_from_db()
+        self.assertEqual(movidas, 1)
+        self.assertEqual(visita.fecha_programada, datetime.date(2026, 12, 4))
+        self.assertEqual(visita.fecha_original, datetime.date(2026, 12, 1))
+        self.assertEqual(visita.dias_arrastrada, 3)
+
+    def test_salta_el_fin_de_semana_si_el_plan_no_trabaja_sabados(self):
+        # Review Focus 4: viernes 4 dic 2026 -> lunes 7, no sabado 5.
+        visita = self._visita(
+            fecha=datetime.date(2026, 12, 4), fines_de_semana=False
+        )
+        arrastrar_pendientes(hoy=datetime.date(2026, 12, 5))
+        visita.refresh_from_db()
+        self.assertEqual(visita.fecha_programada, datetime.date(2026, 12, 7))
+
+    def test_no_toca_las_realizadas(self):
+        visita = self._visita(fecha=datetime.date(2026, 12, 1), realizada=True)
+        arrastrar_pendientes(hoy=datetime.date(2026, 12, 10))
+        visita.refresh_from_db()
+        self.assertEqual(visita.fecha_programada, datetime.date(2026, 12, 1))
+        self.assertIsNone(visita.fecha_original)
+
+    def test_no_adelanta_las_futuras(self):
+        visita = self._visita(fecha=datetime.date(2027, 3, 1))
+        arrastrar_pendientes(hoy=datetime.date(2026, 12, 2))
+        visita.refresh_from_db()
+        self.assertEqual(visita.fecha_programada, datetime.date(2027, 3, 1))
+        self.assertEqual(visita.dias_arrastrada, 0)
+
+    def test_una_visita_movida_a_mano_conserva_la_marca(self):
+        visita = self._visita(fecha=datetime.date(2026, 12, 1))
+        mover_visita(visita, datetime.date(2026, 12, 3))
+        arrastrar_pendientes(hoy=datetime.date(2026, 12, 8))
+        visita.refresh_from_db()
+        self.assertTrue(visita.movida_a_mano)
+        self.assertEqual(visita.fecha_programada, datetime.date(2026, 12, 8))
+        # Lo que cuenta es el dia que le toco por primera vez en esta ronda.
+        self.assertEqual(visita.fecha_original, datetime.date(2026, 12, 3))

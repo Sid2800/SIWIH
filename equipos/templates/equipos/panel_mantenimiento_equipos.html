@@ -122,7 +122,14 @@
                                 </a>
                             </td>
                             <td>{{ visita.plan.dispositivo.tipo.nombre }}</td>
-                            <td>{{ visita.plan.responsable.get_full_name|default:visita.plan.responsable.username }}</td>
+                            <td>
+                                {{ visita.plan.responsable.get_full_name|default:visita.plan.responsable.username }}
+                                {% if visita.dias_arrastrada %}
+                                    <small class="equipos-calendario__movida">
+                                        venía del {{ visita.fecha_original|date:"d/m/Y" }}, lleva {{ visita.dias_arrastrada }} día{{ visita.dias_arrastrada|pluralize }}
+                                    </small>
+                                {% endif %}
+                            </td>
                         </tr>
                     {% endfor %}
                 </tbody>

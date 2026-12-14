@@ -76,6 +76,12 @@
                             {{ visita.plan.dispositivo.codigo }}
                         </a>
                         {{ visita.plan.dispositivo.tipo.nombre }}
+                        {% if visita.dias_arrastrada %}
+                            <small class="equipos-calendario__movida"
+                                   title="Pasó de día porque no se hizo">
+                                venía del {{ visita.fecha_original|date:"d/m/Y" }}, lleva {{ visita.dias_arrastrada }} día{{ visita.dias_arrastrada|pluralize }}
+                            </small>
+                        {% endif %}
                         <a class="equipos-mantenimiento__accion"
                            href="{% url 'realizar_visita_equipos' visita.pk %}">
                             Registrar
@@ -108,6 +114,12 @@
                                     <span>{{ visita.plan.dispositivo.tipo.nombre }}</span>
                                     {% if visita.plan.dispositivo.marca %}
                                         <small>{{ visita.plan.dispositivo.marca.nombre }}</small>
+                                    {% endif %}
+                                    {% if visita.dias_arrastrada %}
+                                        <small class="equipos-calendario__movida"
+                                               title="Pasó de día porque no se hizo">
+                                            venía del {{ visita.fecha_original|date:"d/m/Y" }}, lleva {{ visita.dias_arrastrada }} día{{ visita.dias_arrastrada|pluralize }}
+                                        </small>
                                     {% endif %}
                                     {% if visita.movida_a_mano %}
                                         <small class="equipos-calendario__movida"
