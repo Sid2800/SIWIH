@@ -33,6 +33,9 @@ from .services.calendario_service import (
     registrar_realizacion,
     visitas_atrasadas,
 )
+from .services.calendario_entries_service import (
+    COLOR_AL_DIA as CALENDARIO_COLOR_AL_DIA,
+)
 from .services.area_service import area_de, areas_hermanas, grupo_de
 from .services.garantia_service import calcular_estado_garantia
 from .forms import (
@@ -3203,3 +3206,203 @@ class AlertaDelDiaTests(TestCase):
     def test_anonimo_recibe_403_o_redirect(self):
         respuesta = self.client.get(reverse("alertas_mantenimiento_equipos"))
         self.assertIn(respuesta.status_code, (302, 403))
+
+
+class CalendarioEntriesTests(TestCase):
+    """Lo que el calendario TimeGrid recibe: entradas por area, sin fugas."""
+
+    COLOR_AL_DIA = CALENDARIO_COLOR_AL_DIA
+
+    @classmethod
+    def setUpTestData(cls):
+        from usuario.models import PerfilUnidad
+
+        cls.root = User.objects.create_superuser("zz_ent_root", password="x")
+
+        def unidad(nombre, corto):
+            return Unidad.objects.get_or_create(
+                nombre_unidad=nombre,
+                defaults={
+                    "nombre_corto_unidad": corto,
+                    "creado_por": cls.root,
+                    "modificado_por": cls.root,
+                },
+            )[0]
+
+        cls.eq = Unidad.objects.filter(nombre_corto_unidad="EQ").first() or unidad(
+            "EQUIPOS", "EQ"
+        )
+        cls.u_soporte = unidad("SOPORTE TECNOLOGICO", "ST")
+        cls.u_bio = unidad("BIOMEDICO", "BIO")
+
+        def usuario(nombre, area=None, con_eq=True):
+            u = User.objects.create_user(nombre, password="x")
+            if con_eq:
+                PerfilUnidad.objects.create(
+                    usuario=u, servicio_unidad=cls.eq, rol="digitador"
+                )
+            if area is not None:
+                PerfilUnidad.objects.create(
+                    usuario=u, servicio_unidad=area, rol="digitador"
+                )
+            return u
+
+        cls.usuario_biomedico = usuario("zz_ent_bio", cls.u_bio)
+        cls.usuario_soporte = usuario("zz_ent_soporte", cls.u_soporte)
+        cls.usuario_sin_area = usuario("zz_ent_sin")
+        cls.usuario_sin_modulo = usuario("zz_ent_fuera", cls.u_bio, con_eq=False)
+
+        cls.hoy = timezone.localdate()
+
+    def _visita(self, responsable, area, fecha, **extra):
+        # El ayudante crea un equipo por usuario, asi que cada equipo lo
+        # registra alguien distinto; el responsable del plan es el mismo.
+        registrador = User.objects.create_user(
+            "zz_ent_reg%d" % User.objects.count(), password="x"
+        )
+        dispositivo = _dispositivo_de_prueba(registrador)
+        dispositivo.area = area
+        dispositivo.save()
+        plan = crear_plan(
+            dispositivo=dispositivo,
+            responsable=responsable,
+            frecuencia_meses=6,
+            fecha_inicio=self.hoy + datetime.timedelta(days=400),
+            trabaja_fines_de_semana=True,
+            creado_por=responsable,
+        )
+        visita = plan.visitas.order_by("fecha_programada").first()
+        VisitaPreventiva.objects.filter(pk=visita.pk).update(
+            fecha_programada=fecha, **extra
+        )
+        visita.refresh_from_db()
+        return visita
+
+    def _entries(self, usuario, **params):
+        self.client.force_login(usuario)
+        respuesta = self.client.get(reverse("calendario_entries_equipos"), params)
+        self.assertEqual(respuesta.status_code, 200)
+        return respuesta.json()["entries"]
+
+    def _vencida_de_biomedico(self, dias=21):
+        return self._visita(
+            self.usuario_biomedico, self.u_bio, self.hoy - datetime.timedelta(days=dias)
+        )
+
+    def test_las_entries_traen_lo_que_timegrid_necesita(self):
+        self._vencida_de_biomedico()
+        entry = self._entries(self.usuario_biomedico)[0]
+        for clave in ("id", "title", "start", "end", "color", "data"):
+            self.assertIn(clave, entry)
+        # TimeGrid exige id entero, titulo de 5 o mas caracteres y fechas con
+        # hora (o ambas sin ella) para que end sea posterior a start.
+        self.assertIsInstance(entry["id"], int)
+        self.assertGreaterEqual(len(entry["title"]), 5)
+        self.assertLess(entry["start"], entry["end"])
+
+    def test_las_entries_no_traen_lo_de_otra_area(self):
+        self._vencida_de_biomedico()
+        self.assertEqual(self._entries(self.usuario_soporte), [])
+
+    def test_un_responsable_de_otra_area_pedido_a_mano_no_se_filtra(self):
+        self._vencida_de_biomedico()
+        entries = self._entries(
+            self.usuario_soporte, responsable=self.usuario_biomedico.pk
+        )
+        self.assertEqual(entries, [])
+
+    def test_quien_no_tiene_area_recibe_una_lista_vacia(self):
+        self._vencida_de_biomedico()
+        self.assertEqual(self._entries(self.usuario_sin_area), [])
+
+    def test_el_equipo_sin_area_no_rompe_ni_aparece(self):
+        self._visita(
+            self.usuario_biomedico, None, self.hoy + datetime.timedelta(days=2)
+        )
+        self.assertEqual(self._entries(self.usuario_biomedico), [])
+
+    def test_quien_no_entra_al_modulo_recibe_403_json(self):
+        self.client.force_login(self.usuario_sin_modulo)
+        respuesta = self.client.get(reverse("calendario_entries_equipos"))
+        self.assertEqual(respuesta.status_code, 403)
+        self.assertIn("error", respuesta.json())
+
+    def test_la_visita_arrastrada_se_distingue_por_color(self):
+        self._vencida_de_biomedico()
+        entry = self._entries(self.usuario_biomedico)[0]
+        self.assertNotEqual(entry["color"], self.COLOR_AL_DIA)
+
+    def test_la_visita_arrastrada_lleva_de_donde_viene(self):
+        vencida = self._vencida_de_biomedico(dias=21)
+        entry = self._entries(self.usuario_biomedico)[0]
+        original = (self.hoy - datetime.timedelta(days=21)).isoformat()
+        original_legible = (self.hoy - datetime.timedelta(days=21)).strftime(
+            "%d/%m/%Y"
+        )
+
+        self.assertEqual(entry["id"], vencida.pk)
+        self.assertEqual(entry["data"]["dias_arrastrada"], 21)
+        self.assertEqual(entry["data"]["fecha_original"], original)
+        # El subtitulo y la descripcion son lo que TimeGrid vuelca en su tooltip.
+        self.assertIn("21", entry["subtitle"])
+        self.assertIn(original_legible, entry["description"])
+        self.assertIn(original_legible, entry["subtitle"])
+        self.assertTrue(entry["title"].startswith("Atrasada"))
+
+    def test_la_visita_al_dia_no_se_confunde_con_una_arrastrada(self):
+        self._visita(
+            self.usuario_biomedico, self.u_bio, self.hoy + datetime.timedelta(days=1)
+        )
+        entry = self._entries(self.usuario_biomedico)[0]
+        self.assertEqual(entry["color"], self.COLOR_AL_DIA)
+        self.assertEqual(entry["data"]["dias_arrastrada"], 0)
+        self.assertFalse(entry["title"].startswith("Atrasada"))
+
+    def test_varias_visitas_del_mismo_dia_no_se_traslapan(self):
+        # TimeGrid lanza RangeError si dos entradas se traslapan, y quince
+        # equipos el mismo dia es el caso normal.
+        dia = self.hoy + datetime.timedelta(days=3)
+        for _ in range(15):
+            self._visita(self.usuario_biomedico, self.u_bio, dia)
+
+        entries = sorted(self._entries(self.usuario_biomedico), key=lambda e: e["start"])
+
+        self.assertEqual(len(entries), 15)
+        for anterior, siguiente in zip(entries, entries[1:]):
+            self.assertLessEqual(anterior["end"], siguiente["start"])
+        self.assertTrue(all(e["start"][:10] == dia.isoformat() for e in entries))
+
+    def test_el_rango_pedido_acota_las_entries(self):
+        self._visita(
+            self.usuario_biomedico, self.u_bio, self.hoy + datetime.timedelta(days=2)
+        )
+        lejos = self.hoy + datetime.timedelta(days=60)
+        self.assertEqual(
+            self._entries(
+                self.usuario_biomedico,
+                desde=lejos.isoformat(),
+                hasta=(lejos + datetime.timedelta(days=5)).isoformat(),
+            ),
+            [],
+        )
+
+    def test_un_rango_ilegible_no_rompe(self):
+        self.client.force_login(self.usuario_biomedico)
+        respuesta = self.client.get(
+            reverse("calendario_entries_equipos"), {"desde": "ayer", "hasta": "x"}
+        )
+        self.assertEqual(respuesta.status_code, 200)
+
+    def test_el_texto_del_equipo_no_inyecta_html(self):
+        # TimeGrid pinta titulo, subtitulo y tooltip con innerHTML.
+        visita = self._visita(
+            self.usuario_biomedico, self.u_bio, self.hoy + datetime.timedelta(days=1)
+        )
+        tipo = visita.plan.dispositivo.tipo
+        tipo.nombre = '"><img src=x onerror=alert(1)>'
+        tipo.save()
+
+        entry = self._entries(self.usuario_biomedico)[0]
+        for campo in ("title", "subtitle", "description"):
+            self.assertNotIn("<img", entry[campo])
+            self.assertNotIn('"><', entry[campo])

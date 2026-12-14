@@ -65,6 +65,7 @@ from .views_garantias import (
 from .views_mantenimiento import (
     agregar_actividad_orden,
     agregar_equipo_orden,
+    calendario_entries,
     calendario_mantenimiento,
     cambiar_estado_plan,
     cerrar_orden,
@@ -135,6 +136,7 @@ __all__ = [
     "quitar_marca_tipo",
     # mantenimiento
     "panel_mantenimiento",
+    "calendario_entries",
     "calendario_mantenimiento",
     "programar_mantenimiento",
     "cambiar_estado_plan",

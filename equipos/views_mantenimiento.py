@@ -33,6 +33,7 @@ from .decorators import (
     exige_pertenencia_a_la_orden_json,
     exige_pertenencia_a_la_visita_json,
     exige_ver_equipos,
+    exige_ver_equipos_json,
 )
 from .forms import (
     ActividadEnOrdenForm,
@@ -58,9 +59,9 @@ from .models import (
 from .permisos import areas_visibles, puede_ver_calendario_de
 from .services import actividades_service
 from .services.area_service import usuarios_en_areas
+from .services.calendario_entries_service import entradas_del_calendario
 from .services.calendario_service import (
     arrastrar_pendientes,
-    calendario_de,
     crear_plan,
     mover_visita,
     omitir_visita,
@@ -224,26 +225,16 @@ def _mes_vecino(primero, pasos):
     return date(anio, mes, 1)
 
 
-@exige_ver_equipos
-@registrar_errores_vista("Error al abrir el calendario de mantenimiento")
-def calendario_mantenimiento(request):
-    """El calendario de una persona, mes a mes.
+def _responsable_del_calendario(request, areas):
+    """A quien se le mira el calendario, y a quienes puede elegir quien mira.
 
-    Por defecto el de quien mira, porque el caso normal es un tecnico abriendo
-    lo que le toca. Quien administra puede cambiar de responsable con el
-    desplegable.
+    Lo usan la pantalla y el punto JSON de entradas: si cada uno decidiera por
+    su cuenta, el calendario podria pintar a una persona y pedir los datos de
+    otra.
     """
-    hoy = timezone.localdate()
-    # Mismo motivo que en el panel: el mes se dibuja con las fechas al dia.
-    arrastrar_pendientes(hoy)
-    primero = _mes_pedido(request, hoy)
-    siguiente = _mes_vecino(primero, 1)
-    ultimo = siguiente - timedelta(days=1)
-
     # El selector solo ofrece a quien el usuario puede ver. La lista no es
     # la barrera, es la comodidad: la eleccion se vuelve a comprobar abajo
     # porque el parametro llega por URL y se puede escribir a mano.
-    areas = areas_visibles(request.user)
     responsables = list(usuarios_de_mantenimiento())
     if areas is not None:
         permitidos = set(usuarios_en_areas(areas))
@@ -262,9 +253,26 @@ def calendario_mantenimiento(request):
                 elegido = usuario
                 break
 
-    dias = calendario_de(
-        elegido, primero, ultimo, solo_pendientes=False, areas=areas
-    )
+    return elegido, responsables
+
+
+@exige_ver_equipos
+@registrar_errores_vista("Error al abrir el calendario de mantenimiento")
+def calendario_mantenimiento(request):
+    """El calendario de una persona, mes a mes.
+
+    Por defecto el de quien mira, porque el caso normal es un tecnico abriendo
+    lo que le toca. Quien administra puede cambiar de responsable con el
+    desplegable. Las visitas las pide el calendario por su cuenta a
+    calendario_entries; aqui solo se arma la pagina y lo atrasado.
+    """
+    hoy = timezone.localdate()
+    # Mismo motivo que en el panel: el mes se dibuja con las fechas al dia.
+    arrastrar_pendientes(hoy)
+    primero = _mes_pedido(request, hoy)
+
+    areas = areas_visibles(request.user)
+    elegido, responsables = _responsable_del_calendario(request, areas)
 
     return render(
         request,
@@ -273,15 +281,45 @@ def calendario_mantenimiento(request):
             "titulo": "Calendario de mantenimiento",
             "hoy": hoy,
             "mes": primero,
-            "mes_anterior": _mes_vecino(primero, -1).strftime("%Y-%m"),
-            "mes_siguiente": siguiente.strftime("%Y-%m"),
-            "dias": dias,
             "responsable_elegido": elegido,
             "responsables": responsables,
             "atrasadas": visitas_atrasadas(elegido, areas=areas),
-            "total_visitas": sum(dia.total for dia in dias),
         },
     )
+
+
+def _fecha_iso(crudo, por_defecto):
+    try:
+        return date.fromisoformat((crudo or "").strip())
+    except ValueError:
+        # Un rango ilegible se resuelve con el mes en curso, igual que ?mes=.
+        return por_defecto
+
+
+@exige_ver_equipos_json
+@registrar_errores_vista("Error al consultar las entradas del calendario")
+def calendario_entries(request):
+    """Las visitas del calendario en el formato de TimeGrid.
+
+    Recibe ?desde=&hasta= (el mes visible con sus dias vecinos) y
+    ?responsable=. Arrastra antes de leer, como la pantalla, para que lo
+    vencido llegue ya fechado hoy y marcado como arrastrado.
+    """
+    hoy = timezone.localdate()
+    arrastrar_pendientes(hoy)
+
+    primero = hoy.replace(day=1)
+    desde = _fecha_iso(request.GET.get("desde"), primero)
+    hasta = _fecha_iso(request.GET.get("hasta"), _mes_vecino(primero, 1) - timedelta(days=1))
+    # Sin tope, un rango escrito a mano pediria toda la historia de golpe.
+    hasta = min(hasta, desde + timedelta(days=62))
+
+    areas = areas_visibles(request.user)
+    elegido, _ = _responsable_del_calendario(request, areas)
+
+    entradas, sin_lugar = entradas_del_calendario(elegido, desde, hasta, areas=areas)
+
+    return JsonResponse({"entries": entradas, "sin_lugar": sin_lugar})
 
 
 # ---------------------------------------------------------------------------

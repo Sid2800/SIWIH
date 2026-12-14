@@ -165,6 +165,9 @@ def _exigir_pertenencia_a_la_orden(como_json=False):
 
 
 exige_ver_equipos = _exigir(puede_visualizar_equipos)
+# Las entradas del calendario las pide JavaScript: un redirect a
+# acceso_denegado llegaria como HTML y el calendario quedaria vacio sin decir por que.
+exige_ver_equipos_json = _exigir(puede_visualizar_equipos, como_json=True)
 exige_editar_equipos = _exigir(puede_editar_equipos)
 exige_catalogo_equipos = _exigir(puede_administrar_catalogos_equipos)
 exige_baja_equipos = _exigir(puede_dar_baja_equipos)

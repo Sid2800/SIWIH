@@ -1,9 +1,9 @@
-/* Calendario de mantenimiento: mover y omitir visitas sin recargar.
+/* Calendario de mantenimiento sobre TimeGrid.
  *
- * Mover una visita arrastra a las que vienen detras, asi que el servidor
- * devuelve las fechas de todas las afectadas y aqui se repintan. Si solo se
- * actualizara la movida, el calendario mentiria hasta la siguiente recarga: la
- * pantalla diria seis meses donde la base ya dice cinco y medio.
+ * TimeGrid pinta; las visitas las pide esta pagina a calendario_entries cada
+ * vez que cambia el mes. TimeGrid no avisa al hacer clic en una entrada, asi
+ * que mover, omitir y registrar viven en la lista "Pendientes del mes" que se
+ * arma con las mismas entradas debajo del calendario.
  */
 
 (function () {
@@ -11,22 +11,51 @@
 
     const pagina = document.querySelector('[data-calendario]');
 
-    if (!pagina) {
+    // TimeGrid es un const de script, no cuelga de window.
+    if (!pagina || typeof TimeGrid === 'undefined') {
         return;
     }
 
     const aviso = pagina.querySelector('[data-aviso]');
-
-    // Las URL vienen con un 0 de relleno porque Django necesita un numero
-    // para construir la ruta. Se sustituye por el identificador real.
+    const lista = pagina.querySelector('[data-pendientes]');
+    const URL_ENTRIES = pagina.dataset.urlEntries;
     const PLANTILLA_MOVER = pagina.dataset.urlMover;
     const PLANTILLA_OMITIR = pagina.dataset.urlOmitir;
+    const RESPONSABLE = pagina.dataset.responsable;
+
+    let calendario = null;
+    let fechaActual = fechaInicial(pagina.dataset.mes);
+    let pendiente = 0;
+
+    function fechaInicial(mes) {
+        const partes = String(mes || '').split('-');
+
+        if (partes.length === 2 && Number(partes[0]) && Number(partes[1])) {
+            return new Date(Number(partes[0]), Number(partes[1]) - 1, 1);
+        }
+
+        return new Date();
+    }
+
+    function iso(fecha) {
+        const mes = String(fecha.getMonth() + 1).padStart(2, '0');
+        const dia = String(fecha.getDate()).padStart(2, '0');
+
+        return fecha.getFullYear() + '-' + mes + '-' + dia;
+    }
 
     function rutaDe(plantilla, identificador) {
         // Se sustituye el segmento /0/ completo y no el primer cero que
-        // aparezca: una ruta puede llevar ceros en otras partes y cambiar el
-        // equivocado da un 404 difícil de explicar.
+        // aparezca: una ruta puede llevar ceros en otras partes.
         return plantilla.replace('/0/', '/' + identificador + '/');
+    }
+
+    function fechaLegible(isoTexto) {
+        const partes = String(isoTexto).split('-');
+
+        return partes.length === 3
+            ? partes[2] + '/' + partes[1] + '/' + partes[0]
+            : isoTexto;
     }
 
     function token() {
@@ -37,8 +66,7 @@
         }
 
         // El calendario no lleva formulario propio, asi que el token sale de
-        // la cookie. Sin esto Django rechazaria cada peticion con un 403 que
-        // en pantalla parece un fallo de permisos.
+        // la cookie; sin el Django rechazaria cada POST con un 403.
         const cookie = document.cookie
             .split(';')
             .map(function (trozo) { return trozo.trim(); })
@@ -56,6 +84,16 @@
         aviso.classList.toggle('equipos-orden__aviso--error', Boolean(esError));
     }
 
+    async function leerJson(respuesta) {
+        try {
+            return await respuesta.json();
+        } catch (error) {
+            // Una respuesta que no es JSON es casi siempre la pantalla de
+            // acceso denegado o un error del servidor.
+            throw new Error('El servidor respondió algo que no se entiende.');
+        }
+    }
+
     async function pedir(url, cuerpo) {
         const respuesta = await fetch(url, {
             method: 'POST',
@@ -66,17 +104,7 @@
             },
             body: JSON.stringify(cuerpo || {})
         });
-
-        let datos = {};
-
-        try {
-            datos = await respuesta.json();
-        } catch (error) {
-            // Una respuesta que no es JSON significa que algo devolvio HTML:
-            // casi siempre la pantalla de acceso denegado o un error del
-            // servidor. Decirlo es mejor que quedarse callado.
-            throw new Error('El servidor respondió algo que no se entiende.');
-        }
+        const datos = await leerJson(respuesta);
 
         if (!respuesta.ok) {
             throw new Error(datos.error || 'No se pudo completar la acción.');
@@ -85,25 +113,164 @@
         return datos;
     }
 
-    function fechaLegible(iso) {
-        const partes = String(iso).split('-');
+    function rangoVisible() {
+        // El mes se dibuja con los dias vecinos de la primera y ultima
+        // semana; se piden tambien para que no salgan vacios.
+        const desde = new Date(fechaActual.getFullYear(), fechaActual.getMonth(), 1);
+        const hasta = new Date(fechaActual.getFullYear(), fechaActual.getMonth() + 1, 0);
 
-        if (partes.length !== 3) {
-            return iso;
+        desde.setDate(desde.getDate() - 7);
+        hasta.setDate(hasta.getDate() + 7);
+
+        return { desde: iso(desde), hasta: iso(hasta) };
+    }
+
+    function fila(entrada) {
+        const datos = entrada.data;
+        const item = document.createElement('li');
+        item.className = 'equipos-calendario__visita';
+        item.dataset.visita = datos.visita;
+
+        const texto = document.createElement('div');
+        texto.className = 'equipos-calendario__visita-datos';
+
+        const enlace = document.createElement('a');
+        enlace.href = datos.url_equipo;
+        enlace.textContent = datos.equipo;
+        texto.appendChild(enlace);
+
+        const fecha = document.createElement('span');
+        fecha.textContent = fechaLegible(datos.fecha_programada);
+        texto.appendChild(fecha);
+
+        if (datos.dias_arrastrada > 0) {
+            // Lo arrastrado conserva de donde viene tambien en la lista.
+            const movida = document.createElement('small');
+            movida.className = 'equipos-calendario__movida';
+            movida.textContent =
+                'venía del ' + fechaLegible(datos.fecha_original) +
+                ', lleva ' + datos.dias_arrastrada +
+                ' día' + (datos.dias_arrastrada === 1 ? '' : 's');
+            texto.appendChild(movida);
         }
 
-        return partes[2] + '/' + partes[1] + '/' + partes[0];
+        item.appendChild(texto);
+
+        const acciones = document.createElement('div');
+        acciones.className = 'equipos-calendario__visita-acciones';
+
+        const registrar = document.createElement('a');
+        registrar.className = 'equipos-mantenimiento__accion';
+        registrar.href = datos.url_realizar;
+        registrar.textContent = 'Registrar';
+        acciones.appendChild(registrar);
+
+        const mover = document.createElement('input');
+        mover.type = 'date';
+        mover.className = 'formularioCampo-date equipos-calendario__mover';
+        mover.value = datos.fecha_programada;
+        mover.dataset.mueve = datos.visita;
+        mover.setAttribute('aria-label', 'Mover esta visita a otra fecha');
+        acciones.appendChild(mover);
+
+        const omitir = document.createElement('button');
+        omitir.type = 'button';
+        omitir.className = 'equipos-calendario__omitir';
+        omitir.dataset.omite = datos.visita;
+        omitir.textContent = 'Omitir';
+        acciones.appendChild(omitir);
+
+        item.appendChild(acciones);
+
+        return item;
     }
 
-    function repintarSiguientes(siguientes) {
-        (siguientes || []).forEach(function (visita) {
-            const campo = pagina.querySelector('[data-mueve="' + visita.id + '"]');
+    function pintarLista(entradas) {
+        if (!lista) {
+            return;
+        }
 
-            if (campo) {
-                campo.value = visita.fecha;
-            }
+        lista.replaceChildren();
+
+        entradas
+            .filter(function (entrada) { return entrada.data.pendiente; })
+            .forEach(function (entrada) { lista.appendChild(fila(entrada)); });
+
+        const vacio = pagina.querySelector('[data-pendientes-vacio]');
+
+        if (vacio) {
+            vacio.hidden = lista.children.length > 0;
+        }
+    }
+
+    async function cargar() {
+        // Si el usuario cambia de mes antes de que llegue la respuesta, solo
+        // vale la ultima: una respuesta tardia pisaria el mes nuevo.
+        const turno = ++pendiente;
+        const rango = rangoVisible();
+        const parametros = new URLSearchParams({
+            desde: rango.desde,
+            hasta: rango.hasta,
+            responsable: RESPONSABLE
         });
+
+        try {
+            const respuesta = await fetch(URL_ENTRIES + '?' + parametros, {
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                credentials: 'same-origin'
+            });
+            const datos = await leerJson(respuesta);
+
+            if (!respuesta.ok) {
+                throw new Error(datos.error || 'No se pudo cargar el calendario.');
+            }
+
+            if (turno !== pendiente) {
+                return;
+            }
+
+            calendario.cambiarEntries(datos.entries);
+            calendario.actualizar();
+            pintarLista(datos.entries);
+
+            avisar(
+                datos.sin_lugar
+                    ? datos.sin_lugar + ' visita' + (datos.sin_lugar === 1 ? '' : 's') +
+                      ' no caben en el calendario ese día; revise la lista.'
+                    : '',
+                Boolean(datos.sin_lugar)
+            );
+        } catch (error) {
+            avisar(error.message, true);
+        }
     }
+
+    calendario = TimeGrid.create('#calendario', {
+        view: 'month',
+        locale: 'es',
+        date: fechaActual,
+        startHour: 7,
+        endHour: 17,
+        interval: 60,
+        // Las visitas caen tambien en fin de semana si el plan lo permite.
+        workingDays: [1, 2, 3, 4, 5, 6, 7],
+        title: 'Calendario de mantenimiento',
+        entries: [],
+        onDateChange: function (fecha) {
+            const cambioDeMes =
+                fecha.getFullYear() !== fechaActual.getFullYear() ||
+                fecha.getMonth() !== fechaActual.getMonth();
+
+            fechaActual = fecha;
+
+            if (cambioDeMes) {
+                cargar();
+            }
+        },
+        onRefresh: cargar
+    });
+
+    cargar();
 
     pagina.addEventListener('change', async function (evento) {
         const campo = evento.target.closest('[data-mueve]');
@@ -112,7 +279,6 @@
             return;
         }
 
-        const identificador = campo.dataset.mueve;
         const anterior = campo.defaultValue;
 
         if (!campo.value) {
@@ -124,14 +290,9 @@
 
         try {
             const datos = await pedir(
-                rutaDe(PLANTILLA_MOVER, identificador),
+                rutaDe(PLANTILLA_MOVER, campo.dataset.mueve),
                 { fecha: campo.value }
             );
-
-            campo.value = datos.fecha;
-            campo.defaultValue = datos.fecha;
-            repintarSiguientes(datos.siguientes);
-
             const cuantas = (datos.siguientes || []).length;
 
             avisar(
@@ -140,9 +301,11 @@
                     ? '. Se corrieron también las ' + (cuantas - 1) + ' siguientes.'
                     : '.')
             );
+            // Mover arrastra a las siguientes: se vuelve a pedir todo y el
+            // calendario no dice una fecha que la base ya cambio.
+            await cargar();
         } catch (error) {
-            // Se devuelve el campo a su valor anterior: dejarlo con la fecha
-            // nueva haria creer que el cambio se guardo.
+            // Dejar la fecha nueva haria creer que el cambio se guardo.
             campo.value = anterior;
             avisar(error.message, true);
         } finally {
@@ -157,9 +320,7 @@
             return;
         }
 
-        const motivo = window.prompt(
-            'Omitir esta visita. ¿Por qué no se hizo?'
-        );
+        const motivo = window.prompt('Omitir esta visita. ¿Por qué no se hizo?');
 
         if (motivo === null) {
             return;
@@ -177,20 +338,7 @@
                 rutaDe(PLANTILLA_OMITIR, boton.dataset.omite),
                 { motivo: motivo }
             );
-
-            const fila = boton.closest('[data-visita]');
-
-            if (fila) {
-                fila.classList.add('equipos-calendario__visita--omitida');
-                const acciones = fila.querySelector(
-                    '.equipos-calendario__visita-acciones'
-                );
-
-                if (acciones) {
-                    acciones.textContent = 'Omitida: ' + motivo.trim();
-                }
-            }
-
+            await cargar();
             avisar('Visita omitida.');
         } catch (error) {
             avisar(error.message, true);

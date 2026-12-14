@@ -6,6 +6,9 @@
 {% block content %}
 <div class="contenedor2 equipos-pagina equipos-mantenimiento"
      data-calendario
+     data-url-entries="{% url 'calendario_entries_equipos' %}"
+     data-responsable="{{ responsable_elegido.pk }}"
+     data-mes="{{ mes|date:'Y-m' }}"
      data-url-mover="{% url 'mover_visita_equipos' 0 %}"
      data-url-omitir="{% url 'omitir_visita_equipos' 0 %}">
 
@@ -29,18 +32,6 @@
     </div>
 
     <form class="equipos-calendario__controles" method="get">
-        <div class="equipos-calendario__navegacion">
-            <a class="formularioBotones-boton equipos-listado__boton-filtro--secundario"
-               href="?mes={{ mes_anterior }}&responsable={{ responsable_elegido.pk }}">
-                <i class="bi bi-chevron-left"></i>
-            </a>
-            <strong class="equipos-calendario__mes">{{ mes|date:"F Y"|capfirst }}</strong>
-            <a class="formularioBotones-boton equipos-listado__boton-filtro--secundario"
-               href="?mes={{ mes_siguiente }}&responsable={{ responsable_elegido.pk }}">
-                <i class="bi bi-chevron-right"></i>
-            </a>
-        </div>
-
         <label class="equipos-calendario__responsable">
             <span>Responsable</span>
             <select name="responsable" class="formularioCampo-select"
@@ -53,8 +44,6 @@
                 {% endfor %}
             </select>
         </label>
-
-        <input type="hidden" name="mes" value="{{ mes|date:'Y-m' }}">
     </form>
 
     {% if atrasadas %}
@@ -92,86 +81,18 @@
         </section>
     {% endif %}
 
-    <section class="equipos-calendario">
-        {% if dias %}
-            {% for dia in dias %}
-                <article class="equipos-calendario__dia{% if dia.fecha == hoy %} equipos-calendario__dia--hoy{% endif %}{% if dia.es_fin_de_semana %} equipos-calendario__dia--finde{% endif %}">
-                    <header class="equipos-calendario__dia-titulo">
-                        <strong>{{ dia.fecha|date:"l d" }}</strong>
-                        <span class="equipos-calendario__dia-total">
-                            {{ dia.total }} equipo{{ dia.total|pluralize }}
-                        </span>
-                    </header>
+    {# La libreria TimeGrid pinta el mes; las visitas las trae el script. #}
+    <div id="calendario" class="equipos-calendario-timegrid"></div>
 
-                    <ul class="equipos-calendario__visitas">
-                        {% for visita in dia.visitas %}
-                            <li class="equipos-calendario__visita equipos-calendario__visita--estado-{{ visita.estado }}"
-                                data-visita="{{ visita.pk }}">
-                                <div class="equipos-calendario__visita-datos">
-                                    <a href="{% url 'detalle_dispositivo_equipos' visita.plan.dispositivo_id %}">
-                                        {{ visita.plan.dispositivo.codigo }}
-                                    </a>
-                                    <span>{{ visita.plan.dispositivo.tipo.nombre }}</span>
-                                    {% if visita.plan.dispositivo.marca %}
-                                        <small>{{ visita.plan.dispositivo.marca.nombre }}</small>
-                                    {% endif %}
-                                    {% if visita.dias_arrastrada %}
-                                        <small class="equipos-calendario__movida"
-                                               title="Pasó de día porque no se hizo">
-                                            venía del {{ visita.fecha_original|date:"d/m/Y" }}, lleva {{ visita.dias_arrastrada }} día{{ visita.dias_arrastrada|pluralize }}
-                                        </small>
-                                    {% endif %}
-                                    {% if visita.movida_a_mano %}
-                                        <small class="equipos-calendario__movida"
-                                               title="Esta fecha la movió una persona, no el cálculo">
-                                            movida
-                                        </small>
-                                    {% endif %}
-                                </div>
-
-                                {% if visita.esta_pendiente %}
-                                    <div class="equipos-calendario__visita-acciones">
-                                        <a class="equipos-mantenimiento__accion"
-                                           href="{% url 'realizar_visita_equipos' visita.pk %}">
-                                            Registrar
-                                        </a>
-                                        {# Mover arrastra a las siguientes, y la
-                                           pantalla se repinta sin recargar. #}
-                                        <input type="date"
-                                               class="formularioCampo-date equipos-calendario__mover"
-                                               value="{{ visita.fecha_programada|date:'Y-m-d' }}"
-                                               data-mueve="{{ visita.pk }}"
-                                               aria-label="Mover esta visita a otra fecha">
-                                        <button type="button"
-                                                class="equipos-calendario__omitir"
-                                                data-omite="{{ visita.pk }}">
-                                            Omitir
-                                        </button>
-                                    </div>
-                                {% else %}
-                                    <span class="equipos-calendario__estado">
-                                        {{ visita.get_estado_display }}
-                                        {% if visita.fecha_realizada %}
-                                            el {{ visita.fecha_realizada|date:"d/m/Y" }}
-                                        {% endif %}
-                                        {% if visita.orden_id %}
-                                            <a href="{% url 'orden_trabajo_equipos' visita.orden_id %}">
-                                                {{ visita.orden.numero_orden }}
-                                            </a>
-                                        {% endif %}
-                                    </span>
-                                {% endif %}
-                            </li>
-                        {% endfor %}
-                    </ul>
-                </article>
-            {% endfor %}
-        {% else %}
-            <p class="equipos-mantenimiento__vacio">
-                {{ responsable_elegido.get_full_name|default:responsable_elegido.username }}
-                no tiene visitas este mes.
-            </p>
-        {% endif %}
+    <section class="equipos-mantenimiento__bloque">
+        <header class="equipos-mantenimiento__bloque-titulo">
+            <h3 class="sin-margen">Pendientes del mes</h3>
+        </header>
+        <ul class="equipos-calendario__visitas" data-pendientes></ul>
+        <p class="equipos-mantenimiento__vacio" data-pendientes-vacio hidden>
+            {{ responsable_elegido.get_full_name|default:responsable_elegido.username }}
+            no tiene visitas pendientes este mes.
+        </p>
     </section>
 
     <p class="equipos-calendario__aviso" data-aviso role="status" aria-live="polite"></p>
@@ -179,5 +100,8 @@
 {% endblock content %}
 
 {% block extra_js %}
+<link rel="stylesheet" href="{% static 'core/timegridjs/css/timegrid.css' %}">
+<script src="{% static 'core/timegridjs/js/core/icons.js' %}"></script>
+<script src="{% static 'core/timegridjs/js/core/index.js' %}"></script>
 <script src="{% static 'core/scripts/equipos/calendarioMantenimiento.js' %}"></script>
 {% endblock extra_js %}

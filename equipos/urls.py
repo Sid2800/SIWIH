@@ -257,6 +257,11 @@ urlpatterns = [
         name='calendario_mantenimiento_equipos'
     ),
     path(
+        'mantenimiento/calendario/entries/',
+        views.calendario_entries,
+        name='calendario_entries_equipos'
+    ),
+    path(
         'dispositivos/<int:dispositivo_id>/programar-mantenimiento/',
         views.programar_mantenimiento,
         name='programar_mantenimiento_equipos'
