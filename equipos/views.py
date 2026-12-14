@@ -52,6 +52,7 @@ from .views_catalogos import (
 )
 from .views_documentos import (
     ficha_activo_fijo_pdf,
+    orden_pdf,
     qr_dispositivo,
 )
 from .views_garantias import (
@@ -107,6 +108,7 @@ __all__ = [
     "ficha_baja_dispositivo_pdf",
     # documentos
     "ficha_activo_fijo_pdf",
+    "orden_pdf",
     "qr_dispositivo",
     # autocompletado
     "buscar_tipos",

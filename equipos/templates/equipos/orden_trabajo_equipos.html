@@ -79,6 +79,12 @@
                 <i class="bi bi-printer"></i>
                 Imprimir
             </a>
+            <a class="formularioBotones-boton"
+               href="{% url 'orden_pdf_equipos' orden.pk %}"
+               target="_blank" rel="noopener">
+                <i class="bi bi-file-earmark-pdf"></i>
+                PDF
+            </a>
             {% if puede_editar %}
                 <form method="post" action="{% url 'cerrar_orden_equipos' orden.pk %}">
                     {% csrf_token %}

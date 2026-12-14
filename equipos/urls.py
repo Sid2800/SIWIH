@@ -332,6 +332,11 @@ urlpatterns = [
         name='imprimir_orden_equipos'
     ),
     path(
+        'mantenimiento/ordenes/<int:orden_id>/pdf/',
+        views.orden_pdf,
+        name='orden_pdf_equipos'
+    ),
+    path(
         'mantenimiento/sugerir-actividades/',
         views.sugerir_actividades,
         name='sugerir_actividades_equipos'

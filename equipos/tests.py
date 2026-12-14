@@ -12,9 +12,11 @@ import json
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
+from django.db import connection
 from django.db.models import ProtectedError
 from django.db.utils import IntegrityError
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -3438,3 +3440,145 @@ class CalendarioEntriesTests(TestCase):
         extra = datos["sin_lugar"][0]
         self.assertTrue(extra["pendiente"])
         self.assertIn("/", extra["url_realizar"])
+
+
+class OrdenPdfTests(TestCase):
+    """La orden en PDF para firmar a mano, y que no se filtre entre areas."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from usuario.models import PerfilUnidad
+
+        cls.root = User.objects.create_superuser("zz_pdf_root", password="x")
+
+        def unidad(nombre, corto):
+            return Unidad.objects.get_or_create(
+                nombre_unidad=nombre,
+                defaults={
+                    "nombre_corto_unidad": corto,
+                    "creado_por": cls.root,
+                    "modificado_por": cls.root,
+                },
+            )[0]
+
+        cls.eq = Unidad.objects.filter(nombre_corto_unidad="EQ").first() or unidad(
+            "EQUIPOS", "EQ"
+        )
+        cls.u_bio = unidad("BIOMEDICO", "BIO")
+        cls.u_soporte = unidad("SOPORTE TECNOLOGICO", "ST")
+
+        def usuario(nombre, area):
+            u = User.objects.create_user(nombre, password="x")
+            for unidad_perfil in (cls.eq, area):
+                PerfilUnidad.objects.create(
+                    usuario=u, servicio_unidad=unidad_perfil, rol="digitador"
+                )
+            return u
+
+        cls.usuario_biomedico = usuario("zz_pdf_bio", cls.u_bio)
+        cls.usuario_soporte = usuario("zz_pdf_soporte", cls.u_soporte)
+
+        cls.dispositivo = _dispositivo_de_prueba(cls.usuario_biomedico)
+        cls.dispositivo.area = cls.u_bio
+        cls.dispositivo.save()
+        cls.orden = cls._orden(cls.dispositivo)
+
+    @classmethod
+    def _orden(cls, dispositivo, **extra):
+        orden = OrdenTrabajoMantenimiento.objects.create(
+            tipo=dispositivo.tipo,
+            clase=ClaseMantenimiento.PREVENTIVO,
+            fecha=timezone.localdate(),
+            operario=cls.usuario_biomedico,
+            creado_por=cls.usuario_biomedico,
+            **extra,
+        )
+        EquipoEnOrdenTrabajo.objects.create(
+            orden=orden, dispositivo=dispositivo, ambiente="Quirofano 1"
+        )
+        return orden
+
+    def _agregar_actividades(self, orden, cuantas, desde=0):
+        for n in range(desde, desde + cuantas):
+            ActividadEnOrdenTrabajo.objects.create(
+                orden=orden,
+                actividad=actividades_service.registrar_actividad(
+                    f"Revision numero {n}"
+                ),
+                posicion=n + 1,
+                registrado_por=self.usuario_biomedico,
+            )
+
+    def _pdf(self, orden, usuario=None):
+        self.client.force_login(usuario or self.usuario_biomedico)
+        return self.client.get(reverse("orden_pdf_equipos", args=[orden.pk]))
+
+    @staticmethod
+    def _paginas(respuesta):
+        import re
+
+        return len(re.findall(rb"/Type /Page\b(?!s)", respuesta.content))
+
+    def test_devuelve_un_pdf(self):
+        respuesta = self._pdf(self.orden)
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta["Content-Type"], "application/pdf")
+        self.assertTrue(respuesta.content.startswith(b"%PDF"))
+        self.assertTrue(respuesta.content.rstrip().endswith(b"%%EOF"))
+
+    def test_no_entrega_la_orden_de_otra_area(self):
+        respuesta = self._pdf(self.orden, self.usuario_soporte)
+        self.assertIn(respuesta.status_code, (302, 403, 404))
+        self.assertNotEqual(respuesta.get("Content-Type"), "application/pdf")
+        self.assertNotIn(b"%PDF", respuesta.content)
+
+    def test_una_orden_sin_actividades_ni_area_en_el_equipo_se_genera(self):
+        sin_area = _dispositivo_de_prueba(self.usuario_soporte)
+        orden = self._orden(sin_area)
+        # El equipo sin area solo lo ve quien ve todas las areas.
+        respuesta = self._pdf(orden, self.root)
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertTrue(respuesta.content.startswith(b"%PDF"))
+
+    def test_una_lista_larga_de_actividades_pasa_a_otra_pagina(self):
+        corta = self._pdf(self.orden)
+        self.assertEqual(self._paginas(corta), 1)
+
+        self._agregar_actividades(self.orden, 80)
+        larga = self._pdf(self.orden)
+
+        self.assertEqual(larga.status_code, 200)
+        self.assertGreater(self._paginas(larga), 1)
+
+    def test_el_marcado_en_los_textos_no_rompe_la_hoja(self):
+        orden = self._orden(
+            self.dispositivo, observaciones="Cambio de <fusible> & cable"
+        )
+        respuesta = self._pdf(orden)
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertTrue(respuesta.content.startswith(b"%PDF"))
+
+    def test_no_hace_consultas_por_cada_fila(self):
+        self._agregar_actividades(self.orden, 3)
+        self.client.force_login(self.usuario_biomedico)
+        url = reverse("orden_pdf_equipos", args=[self.orden.pk])
+        self.client.get(url)  # calienta cache de permisos/contenttypes
+
+        with CaptureQueriesContext(connection) as pocas:
+            self.client.get(url)
+
+        for n in range(3):
+            dispositivo = _dispositivo_de_prueba(
+                User.objects.create_user(f"zz_pdf_extra{n}", password="x")
+            )
+            # bulk_create: lo que importa es el numero de filas, no la
+            # validacion de tipo que hace save().
+            EquipoEnOrdenTrabajo.objects.bulk_create(
+                [EquipoEnOrdenTrabajo(orden=self.orden, dispositivo=dispositivo)]
+            )
+        self._agregar_actividades(self.orden, 20, desde=100)
+
+        with CaptureQueriesContext(connection) as muchas:
+            self.client.get(url)
+
+        self.assertEqual(len(muchas), len(pocas))
