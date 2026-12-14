@@ -16,7 +16,7 @@ cuentan el rol con su unidad y ser superusuario.
 from core.constants import permisos as constantes
 from usuario.permisos import verificar_permisos_usuario
 
-from .services.area_service import area_de, areas_hermanas
+from .services.area_service import areas_hermanas, usuarios_en_areas
 
 # Quien ve el trabajo de todas las areas. El area no concede permisos: esto
 # no abre el modulo a nadie, solo dice a quien no se le acota la cola.
@@ -128,21 +128,40 @@ def areas_visibles(user):
     return areas_hermanas(user)
 
 
-def puede_actuar_sobre_visita(user, visita):
-    """Mover, realizar u omitir una visita: solo las de su grupo de areas.
+def _area_es_de_su_grupo(user, area):
+    """Decide si un equipo de esa area es trabajo del usuario.
 
-    Una visita cuyo equipo no tiene area no es de nadie, y por eso solo la
-    toca quien ve todas las areas. Si no se tratara asi, el equipo sin area
-    seria el hueco por donde cualquiera opera sobre cualquier cosa.
+    Es la unica comparacion de area contra grupo: la visita, el plan y el
+    equipo la usan, para que no haya tres versiones de la misma regla. Un
+    equipo sin area no es de nadie, y por eso solo lo toca quien ve todas las
+    areas. Si no se tratara asi, el equipo sin area seria el hueco por donde
+    cualquiera opera sobre cualquier cosa.
     """
     areas = areas_visibles(user)
 
     if areas is None:
         return True
 
-    area = visita.plan.dispositivo.area
-
     return area is not None and area.nombre_unidad in areas
+
+
+def puede_actuar_sobre_visita(user, visita):
+    """Mover, realizar u omitir una visita: solo las de su grupo de areas."""
+    return _area_es_de_su_grupo(user, visita.plan.dispositivo.area)
+
+
+def puede_actuar_sobre_plan(user, plan):
+    """Activar, desactivar o corregir un plan: solo los de su grupo de areas.
+
+    Tocar el plan reescribe todas las visitas futuras del equipo, asi que es
+    actuar sobre ellas en bloque.
+    """
+    return _area_es_de_su_grupo(user, plan.dispositivo.area)
+
+
+def puede_actuar_sobre_dispositivo(user, dispositivo):
+    """Programar el mantenimiento de un equipo: solo los de su grupo de areas."""
+    return _area_es_de_su_grupo(user, dispositivo.area)
 
 
 def puede_ver_calendario_de(user, otro):
@@ -150,9 +169,12 @@ def puede_ver_calendario_de(user, otro):
     if otro.pk == user.pk or puede_ver_todas_las_areas(user):
         return True
 
-    area_ajena = area_de(otro)
-
-    return area_ajena is not None and area_ajena in areas_hermanas(user)
+    # Se pregunta lo mismo que usa el selector para armar su lista (perfil en
+    # alguna area del grupo). Con area_de, quien tiene perfiles en dos areas
+    # saldria en el desplegable y luego no se podria elegir.
+    return (
+        usuarios_en_areas(areas_hermanas(user)).filter(usuario_id=otro.pk).exists()
+    )
 
 
 def puede_actuar_sobre_orden(user, orden):

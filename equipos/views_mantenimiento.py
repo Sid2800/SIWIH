@@ -28,6 +28,8 @@ from .decorators import (
     exige_mantenimiento_equipos_json,
     exige_pertenencia_a_la_visita,
     exige_pertenencia_a_la_orden,
+    exige_pertenencia_al_dispositivo,
+    exige_pertenencia_al_plan,
     exige_pertenencia_a_la_orden_json,
     exige_pertenencia_a_la_visita_json,
     exige_ver_equipos,
@@ -281,6 +283,7 @@ def calendario_mantenimiento(request):
 # ---------------------------------------------------------------------------
 
 @exige_mantenimiento_equipos
+@exige_pertenencia_al_dispositivo
 @registrar_errores_vista("Error al programar el mantenimiento de un equipo")
 def programar_mantenimiento(request, dispositivo_id):
     """Crea o corrige el plan preventivo de un equipo."""
@@ -358,6 +361,7 @@ def programar_mantenimiento(request, dispositivo_id):
 
 
 @exige_mantenimiento_equipos
+@exige_pertenencia_al_plan
 @registrar_errores_vista("Error al desactivar un plan de mantenimiento")
 def cambiar_estado_plan(request, plan_id):
     """Activa o desactiva el plan sin borrar su historial."""

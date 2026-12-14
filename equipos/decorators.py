@@ -7,20 +7,25 @@ pregunta, que no es la misma para una pantalla que para un endpoint.
 
 from functools import wraps
 
+from django.core.exceptions import ImproperlyConfigured
 from django.http import JsonResponse
 from django.shortcuts import redirect
 
 from .models import (
     ActividadEnOrdenTrabajo,
+    Dispositivo,
     EquipoEnOrdenTrabajo,
     OrdenTrabajoMantenimiento,
+    PlanMantenimiento,
     VisitaPreventiva,
 )
 
 from .permisos import (
     puede_administrar_catalogos_equipos,
     puede_gestionar_mantenimiento_equipos,
+    puede_actuar_sobre_dispositivo,
     puede_actuar_sobre_orden,
+    puede_actuar_sobre_plan,
     puede_actuar_sobre_visita,
     puede_dar_baja_equipos,
     puede_editar_equipos,
@@ -57,39 +62,61 @@ def _exigir(comprueba, como_json=False):
     return decorador
 
 
-def _exigir_pertenencia_a_la_visita(como_json=False):
-    """Como _exigir, pero la pregunta es sobre la visita de la URL.
+def _exigir_pertenencia(resolver, claves, comprueba, mensaje, como_json):
+    """Base de los decoradores que preguntan por el objeto de la URL.
 
-    Tener permiso de mantenimiento no basta para actuar sobre cualquier
-    visita: tiene que ser de su grupo de areas. Si la visita no existe se
-    deja pasar para que la vista responda su 404 de siempre.
+    Si la URL no trae ninguna de las `claves` se levanta un error en lugar de
+    dejar pasar: una ruta nueva con otro nombre de parametro quedaria sin
+    guardia sin que ninguna prueba lo notara. Lo que si se deja pasar es un
+    objeto que no existe, para que la vista responda su 404 de siempre.
     """
 
     def decorador(vista):
         @wraps(vista)
         def envoltura(request, *args, **kwargs):
-            visita = (
-                VisitaPreventiva.objects.select_related(
-                    "plan__dispositivo__area"
+            if not (kwargs.keys() & claves):
+                raise ImproperlyConfigured(
+                    f"{vista.__name__} no recibe ninguno de {sorted(claves)}: "
+                    "el decorador de pertenencia no sabe que objeto proteger."
                 )
-                .filter(pk=kwargs.get("visita_id"))
-                .first()
-            )
 
-            if visita is None or puede_actuar_sobre_visita(request.user, visita):
+            objeto = resolver(kwargs)
+
+            if objeto is None or comprueba(request.user, objeto):
                 return vista(request, *args, **kwargs)
 
             if como_json:
-                return JsonResponse(
-                    {"error": "Esa visita es de otra área."},
-                    status=403,
-                )
+                return JsonResponse({"error": mensaje}, status=403)
 
             return redirect("acceso_denegado")
 
         return envoltura
 
     return decorador
+
+
+def _visita_de_la_url(kwargs):
+    return (
+        VisitaPreventiva.objects.select_related("plan__dispositivo__area")
+        .filter(pk=kwargs["visita_id"])
+        .first()
+    )
+
+
+def _plan_de_la_url(kwargs):
+    return (
+        PlanMantenimiento.objects.select_related("dispositivo__area")
+        .filter(pk=kwargs["plan_id"])
+        .first()
+    )
+
+
+def _dispositivo_de_la_url(kwargs):
+    return (
+        Dispositivo.objects.select_related("area")
+        .filter(pk=kwargs["dispositivo_id"])
+        .first()
+    )
 
 
 def _orden_de_la_url(kwargs):
@@ -109,42 +136,32 @@ def _orden_de_la_url(kwargs):
         )
         return fila.orden if fila else None
 
-    if "linea_id" in kwargs:
-        linea = (
-            ActividadEnOrdenTrabajo.objects.select_related("orden")
-            .filter(pk=kwargs["linea_id"])
-            .first()
-        )
-        return linea.orden if linea else None
+    linea = (
+        ActividadEnOrdenTrabajo.objects.select_related("orden")
+        .filter(pk=kwargs["linea_id"])
+        .first()
+    )
+    return linea.orden if linea else None
 
-    return None
+
+def _exigir_pertenencia_a_la_visita(como_json=False):
+    return _exigir_pertenencia(
+        _visita_de_la_url,
+        {"visita_id"},
+        puede_actuar_sobre_visita,
+        "Esa visita es de otra área.",
+        como_json,
+    )
 
 
 def _exigir_pertenencia_a_la_orden(como_json=False):
-    """Como _exigir, pero la pregunta es sobre la orden de la URL.
-
-    Si la orden no existe se deja pasar para que la vista responda su 404.
-    """
-
-    def decorador(vista):
-        @wraps(vista)
-        def envoltura(request, *args, **kwargs):
-            orden = _orden_de_la_url(kwargs)
-
-            if orden is None or puede_actuar_sobre_orden(request.user, orden):
-                return vista(request, *args, **kwargs)
-
-            if como_json:
-                return JsonResponse(
-                    {"error": "Esa orden es de otra área."},
-                    status=403,
-                )
-
-            return redirect("acceso_denegado")
-
-        return envoltura
-
-    return decorador
+    return _exigir_pertenencia(
+        _orden_de_la_url,
+        {"orden_id", "fila_id", "linea_id"},
+        puede_actuar_sobre_orden,
+        "Esa orden es de otra área.",
+        como_json,
+    )
 
 
 exige_ver_equipos = _exigir(puede_visualizar_equipos)
@@ -176,3 +193,17 @@ exige_pertenencia_a_la_visita = _exigir_pertenencia_a_la_visita()
 exige_pertenencia_a_la_visita_json = _exigir_pertenencia_a_la_visita(como_json=True)
 exige_pertenencia_a_la_orden = _exigir_pertenencia_a_la_orden()
 exige_pertenencia_a_la_orden_json = _exigir_pertenencia_a_la_orden(como_json=True)
+exige_pertenencia_al_plan = _exigir_pertenencia(
+    _plan_de_la_url,
+    {"plan_id"},
+    puede_actuar_sobre_plan,
+    "Ese plan es de otra área.",
+    como_json=False,
+)
+exige_pertenencia_al_dispositivo = _exigir_pertenencia(
+    _dispositivo_de_la_url,
+    {"dispositivo_id"},
+    puede_actuar_sobre_dispositivo,
+    "Ese equipo es de otra área.",
+    como_json=False,
+)

@@ -2845,3 +2845,95 @@ class AislamientoPorAreaTests(TestCase):
         self.client.force_login(self.usuario_admin)
         respuesta = self.client.get(reverse("orden_trabajo_equipos", args=[orden.pk]))
         self.assertEqual(respuesta.status_code, 200)
+
+    def test_no_desactiva_el_plan_de_otra_area(self):
+        plan = self.visita_de_biomedico.plan
+        visitas_antes = list(plan.visitas.values_list("pk", "fecha_programada"))
+        self.client.force_login(self.usuario_soporte)
+        respuesta = self.client.post(
+            reverse("cambiar_estado_plan_equipos", args=[plan.pk])
+        )
+        self.assertEqual(respuesta.status_code, 302)
+        self.assertIn("denegado", respuesta.url)
+        plan.refresh_from_db()
+        self.assertTrue(plan.activo)
+        self.assertEqual(
+            list(plan.visitas.values_list("pk", "fecha_programada")), visitas_antes
+        )
+
+    def test_si_desactiva_el_plan_de_su_area(self):
+        plan = self.visita_de_soporte.plan
+        self.client.force_login(self.usuario_soporte)
+        self.client.post(reverse("cambiar_estado_plan_equipos", args=[plan.pk]))
+        plan.refresh_from_db()
+        self.assertFalse(plan.activo)
+
+    def test_no_programa_ni_ve_el_plan_de_un_equipo_de_otra_area(self):
+        plan = self.visita_de_biomedico.plan
+        dispositivo = plan.dispositivo
+        url = reverse("programar_mantenimiento_equipos", args=[dispositivo.pk])
+        antes = (plan.responsable_id, plan.frecuencia_meses)
+        visitas_antes = list(plan.visitas.values_list("pk", "fecha_programada"))
+
+        self.client.force_login(self.usuario_soporte)
+        # La lectura tambien se niega: la pantalla lista las visitas del plan.
+        self.assertEqual(self.client.get(url).status_code, 302)
+        respuesta = self.client.post(
+            url,
+            {
+                "responsable": self.usuario_soporte.pk,
+                "frecuencia_meses": 3,
+                "fecha_inicio": (
+                    timezone.localdate() + datetime.timedelta(days=10)
+                ).isoformat(),
+                "trabaja_fines_de_semana": "on",
+            },
+        )
+        self.assertEqual(respuesta.status_code, 302)
+        self.assertIn("denegado", respuesta.url)
+        plan.refresh_from_db()
+        self.assertEqual((plan.responsable_id, plan.frecuencia_meses), antes)
+        self.assertEqual(
+            list(plan.visitas.values_list("pk", "fecha_programada")), visitas_antes
+        )
+
+        self.client.force_login(self.usuario_biomedico)
+        self.assertEqual(self.client.get(url).status_code, 200)
+
+    def test_un_equipo_sin_area_solo_lo_programa_quien_ve_todas(self):
+        dispositivo = self.visita_sin_area.plan.dispositivo
+        url = reverse("programar_mantenimiento_equipos", args=[dispositivo.pk])
+        self.client.force_login(self.usuario_sin_area)
+        self.assertEqual(self.client.get(url).status_code, 302)
+        self.client.force_login(self.usuario_admin)
+        self.assertEqual(self.client.get(url).status_code, 200)
+
+    def test_una_ruta_sin_el_parametro_esperado_no_pasa_en_silencio(self):
+        from django.core.exceptions import ImproperlyConfigured
+        from django.test import RequestFactory
+
+        from .decorators import exige_pertenencia_a_la_orden
+
+        @exige_pertenencia_a_la_orden
+        def vista(request, hoja_id):
+            return None
+
+        peticion = RequestFactory().get("/")
+        peticion.user = self.usuario_soporte
+        with self.assertRaises(ImproperlyConfigured):
+            vista(peticion, hoja_id=1)
+
+    def test_el_selector_y_la_revalidacion_coinciden_con_dos_perfiles(self):
+        from usuario.models import PerfilUnidad
+
+        doble = User.objects.create_user("zz_aisl_doble", password="x")
+        for unidad in (self.eq, self.u_soporte, self.u_mant):
+            PerfilUnidad.objects.create(
+                usuario=doble, servicio_unidad=unidad, rol="digitador"
+            )
+        self.client.force_login(self.usuario_soporte)
+        respuesta = self.client.get(
+            reverse("calendario_mantenimiento_equipos"), {"responsable": doble.pk}
+        )
+        self.assertIn(doble, respuesta.context["responsables"])
+        self.assertEqual(respuesta.context["responsable_elegido"], doble)
