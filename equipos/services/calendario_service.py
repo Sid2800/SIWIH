@@ -202,7 +202,19 @@ def crear_plan(
     creado_por,
     observaciones="",
 ):
-    """Programa el preventivo de un equipo y le llena el calendario."""
+    """Programa el preventivo de un equipo y le llena el calendario.
+
+    Un equipo sin area no se programa: los filtros del calendario, del panel y
+    de las alertas comparan contra el area del equipo, asi que el plan
+    existiria pero no lo veria nadie. La regla vive aqui y no en cada pantalla
+    para que cualquier llamador futuro la herede.
+    """
+    if dispositivo.area_id is None:
+        raise ValueError(
+            "Este equipo no tiene área de mantenimiento: un plan sobre él no "
+            "aparecería en ningún calendario."
+        )
+
     plan = PlanMantenimiento(
         dispositivo=dispositivo,
         responsable=responsable,

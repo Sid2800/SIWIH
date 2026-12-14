@@ -2189,7 +2189,7 @@ class EquipoEnOrdenForm(forms.ModelForm):
             ),
         }
 
-    def __init__(self, *args, orden=None, usuario=None, **kwargs):
+    def __init__(self, *args, usuario, orden=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.orden = orden or getattr(self.instance, "orden", None)
         self.usuario = usuario
@@ -2199,7 +2199,7 @@ class EquipoEnOrdenForm(forms.ModelForm):
         # Poner un equipo en la hoja es actuar sobre el: arrastra la orden al
         # listado de su area y escribe un registro de mantenimiento. Solo se
         # ofrecen los del grupo de areas de quien opera.
-        self._areas = areas_visibles(usuario) if usuario is not None else None
+        self._areas = areas_visibles(usuario)
         if self._areas is not None:
             candidatos = candidatos.filter(area__nombre_unidad__in=self._areas)
 
@@ -2228,7 +2228,6 @@ class EquipoEnOrdenForm(forms.ModelForm):
         # usan las demas rutas por si el campo cambia de origen algun dia.
         if (
             dispositivo is not None
-            and self.usuario is not None
             and not puede_actuar_sobre_dispositivo(self.usuario, dispositivo)
         ):
             raise forms.ValidationError(

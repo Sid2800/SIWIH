@@ -356,7 +356,18 @@ def programar_mantenimiento(request, dispositivo_id):
             request.POST, instance=plan, dispositivo=dispositivo
         )
 
-        if formulario.is_valid():
+        # Equipo sin area: crear_plan lo rechaza. Se avisa aqui, con el mismo
+        # texto, en vez de dejar que el ValueError llegue como un 500.
+        sin_area = plan is None and dispositivo.area_id is None
+
+        if sin_area:
+            messages.error(
+                request,
+                "Este equipo no tiene área de mantenimiento, así que no se le "
+                "puede programar: el plan no aparecería en ningún calendario. "
+                "Asígnele un área primero.",
+            )
+        elif formulario.is_valid():
             with transaction.atomic():
                 if plan is None:
                     plan = crear_plan(

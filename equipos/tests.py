@@ -106,15 +106,41 @@ def _dispositivo_de_prueba(usuario):
         tipo=TipoProcedencia.EMPRESA,
     )
 
+    # Con area por defecto: crear_plan no programa equipos sin area. Las
+    # pruebas del equipo huerfano (fila heredada) la quitan a proposito.
+    area, _ = Unidad.objects.get_or_create(
+        nombre_unidad="BIOMEDICO",
+        defaults={
+            "nombre_corto_unidad": "BIO",
+            "creado_por": usuario,
+            "modificado_por": usuario,
+        },
+    )
+
     return Dispositivo.objects.create(
         tipo=tipo,
         marca=marca,
         modelo=modelo,
         modalidad_procedencia=ModalidadProcedencia.COMPRA,
         procedencia=procedencia,
+        area=area,
         creado_por=usuario,
         modificado_por=usuario,
     )
+
+def _plan_en(dispositivo, **datos):
+    """Crea el plan por `crear_plan`, o a mano si el equipo no tiene area.
+
+    `crear_plan` rechaza el equipo sin area; las pruebas del equipo huerfano
+    reproducen la fila heredada (migracion 0046) construyendo el plan directo.
+    """
+    if dispositivo.area_id is not None:
+        return crear_plan(dispositivo=dispositivo, **datos)
+
+    plan = PlanMantenimiento.objects.create(dispositivo=dispositivo, **datos)
+    regenerar_visitas(plan)
+    return plan
+
 
 class GarantiaCalculadaTests(TestCase):
     """El vencimiento se cuenta en meses de calendario, no en dias."""
@@ -1444,6 +1470,17 @@ class CalendarioPreventivoTests(TestCase):
 
         return crear_plan(**datos)
 
+    def test_crear_plan_rechaza_un_equipo_sin_area(self):
+        # El plan existiria pero ningun calendario lo mostraria: se pinta el
+        # invariante en el punto por el que pasan todos los llamadores.
+        Dispositivo.objects.filter(pk=self.dispositivo.pk).update(area=None)
+        self.dispositivo.refresh_from_db()
+
+        with self.assertRaises(ValueError):
+            self._plan()
+
+        self.assertEqual(PlanMantenimiento.objects.count(), 0)
+
     def test_el_plan_nace_con_su_calendario_lleno(self):
         plan = self._plan()
         visitas = list(plan.visitas.order_by("fecha_programada"))
@@ -2192,6 +2229,7 @@ class RegistrarVisitaDesdeElCalendarioTests(TestCase):
             modelo=cls.primero.modelo,
             modalidad_procedencia=cls.primero.modalidad_procedencia,
             procedencia=cls.primero.procedencia,
+            area=cls.primero.area,
             creado_por=cls.usuario,
             modificado_por=cls.usuario,
         )
@@ -2556,8 +2594,8 @@ class AislamientoPorAreaTests(TestCase):
             dispositivo = _dispositivo_de_prueba(creador)
             dispositivo.area = area
             dispositivo.save()
-            plan = crear_plan(
-                dispositivo=dispositivo,
+            plan = _plan_en(
+                dispositivo,
                 responsable=creador,
                 frecuencia_meses=6,
                 fecha_inicio=hoy + datetime.timedelta(days=30),
@@ -2865,6 +2903,32 @@ class AislamientoPorAreaTests(TestCase):
         )
         self.assertEqual(respuesta.status_code, 200)
         self.assertEqual(orden.equipos.count(), 1)
+
+    def test_un_superusuario_no_programa_un_equipo_sin_area(self):
+        # Quien ve todas las areas pasa el filtro de pertenencia aunque el
+        # equipo no tenga area; el plan resultante no lo veria nadie.
+        dispositivo = self.visita_sin_area.plan.dispositivo
+        PlanMantenimiento.objects.filter(dispositivo=dispositivo).delete()
+        self.assertIsNone(dispositivo.area_id)
+        self.client.force_login(self.root)
+
+        respuesta = self.client.post(
+            reverse("programar_mantenimiento_equipos", args=[dispositivo.pk]),
+            {
+                "responsable": self.root.pk,
+                "frecuencia_meses": 6,
+                "fecha_inicio": (
+                    timezone.localdate() + datetime.timedelta(days=10)
+                ).isoformat(),
+                "trabaja_fines_de_semana": "on",
+            },
+        )
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertFalse(
+            PlanMantenimiento.objects.filter(dispositivo=dispositivo).exists()
+        )
+        self.assertContains(respuesta, "no tiene área de mantenimiento")
 
     def test_la_ficha_ofrece_programar_solo_a_quien_puede(self):
         from unittest import mock
@@ -3390,8 +3454,8 @@ class CalendarioEntriesTests(TestCase):
         dispositivo = _dispositivo_de_prueba(registrador)
         dispositivo.area = area
         dispositivo.save()
-        plan = crear_plan(
-            dispositivo=dispositivo,
+        plan = _plan_en(
+            dispositivo,
             responsable=responsable,
             frecuencia_meses=6,
             fecha_inicio=self.hoy + datetime.timedelta(days=400),

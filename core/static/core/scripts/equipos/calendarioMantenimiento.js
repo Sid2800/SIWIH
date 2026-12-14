@@ -257,6 +257,8 @@
         startHour: 7,
         endHour: 17,
         interval: 60,
+        // OJO: 7 y 17 estan duplicados en calendario_entries_service.py
+        // (_HORA_INICIO, _HORA_FIN); si cambian aqui, cambian alla.
         // Sin selector de vista: los huecos se reparten dentro de 07:00-17:00
         // (ver calendario_entries_service) y solo el mes los muestra todos.
         views: false,
