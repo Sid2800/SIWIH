@@ -30,6 +30,7 @@ from datetime import date, timedelta
 
 from django.db import transaction
 from django.db.models import F, Q
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from ..models import (
@@ -337,25 +338,31 @@ def arrastrar_pendientes(hoy=None):
     """
     hoy = hoy or timezone.localdate()
 
-    vencidas = VisitaPreventiva.objects.filter(
-        estado=EstadoVisitaPreventiva.PROGRAMADA,
-        fecha_programada__lt=hoy,
-    ).select_related("plan")
-
+    # Un plan desactivado no se arrastra: nadie debia hacer esas visitas, y
+    # si se reactiva un anio despues no puede reclamar un atraso que no existio.
+    #
+    # Se actualiza con update() por grupo (fines de semana si/no) y no fila
+    # por fila con save(): save() corre full_clean(), y una sola visita que
+    # fallara la validacion por un motivo ajeno tumbaria el panel y el
+    # calendario de todo el hospital. Tampoco hace falta validar: solo se
+    # cambian dos fechas con un valor que calculo yo. fecha_original se
+    # escribe solo donde esta vacia (Coalesce), para no perder el rastro, y va
+    # antes que fecha_programada porque MySQL asigna de izquierda a derecha y
+    # necesita leer todavia la fecha vieja.
     movidas = 0
 
-    for visita in vencidas:
-        if visita.fecha_original is None:
-            visita.fecha_original = visita.fecha_programada
+    for fines_de_semana in (True, False):
+        destino = corresponde_dia_habil(hoy, fines_de_semana)
 
-        # Cae en hoy y no en "ayer + 1": si nadie abrio el panel en varios
-        # dias, igual debe quedar al dia. Si hoy es fin de semana y el plan
-        # no lo trabaja, pasa al lunes.
-        visita.fecha_programada = corresponde_dia_habil(
-            hoy, visita.plan.trabaja_fines_de_semana
+        movidas += VisitaPreventiva.objects.filter(
+            estado=EstadoVisitaPreventiva.PROGRAMADA,
+            fecha_programada__lt=hoy,
+            plan__activo=True,
+            plan__trabaja_fines_de_semana=fines_de_semana,
+        ).update(
+            fecha_original=Coalesce("fecha_original", "fecha_programada"),
+            fecha_programada=destino,
         )
-        visita.save(update_fields=["fecha_programada", "fecha_original"])
-        movidas += 1
 
     return movidas
 
@@ -424,20 +431,26 @@ def calendario_de(responsable, desde, hasta, solo_pendientes=True, areas=None):
     ]
 
 
-def visitas_atrasadas(responsable=None, areas=None):
+def visitas_atrasadas(responsable=None, areas=None, hoy=None):
     """Lo que viene arrastrado: se debia y sigue sin hacerse.
 
     Es la consulta que importa de verdad. Como el arrastre pasa lo vencido a
     hoy, preguntar por fechas pasadas ya no devuelve nada; lo que distingue
     un atraso de trabajo normal es que la fecha programada dejo de ser la
     original. Se ordena por la mas vieja primero.
+
+    Una arrastrada que se reprogramo a futuro conserva su fecha original pero
+    ya no esta atrasada hoy, por eso se exige fecha_programada <= hoy.
     """
+    hoy = hoy or timezone.localdate()
+
     visitas = (
         VisitaPreventiva.objects.filter(
             estado=EstadoVisitaPreventiva.PROGRAMADA,
             plan__activo=True,
             fecha_original__isnull=False,
             fecha_programada__gt=F("fecha_original"),
+            fecha_programada__lte=hoy,
         )
         .select_related(
             "plan",

@@ -2040,16 +2040,31 @@ class VisitaPreventiva(models.Model):
 
     @property
     def dias_arrastrada(self):
-        """Cuantos dias lleva corrida por no haberse hecho; 0 si nunca."""
+        """Cuantos dias lleva corrida por no haberse hecho; 0 si nunca.
+
+        Se cuenta hasta hoy como maximo. Una visita arrastrada que alguien
+        reprograma a mano para el mes que viene conserva su fecha original
+        (el rastro), pero no esta atrasada hoy: sin este tope se anunciaria
+        como atraso de 40 dias algo que esta programado a futuro, y la cuenta
+        subiria cada dia.
+        """
         if not self.fecha_original:
             return 0
-        return max(0, (self.fecha_programada - self.fecha_original).days)
+        hasta = min(timezone.localdate(), self.fecha_programada)
+        return max(0, (hasta - self.fecha_original).days)
 
     @property
     def esta_atrasada(self):
         # El arrastre pasa lo vencido a hoy, de modo que comparar con la fecha
-        # de hoy ya no detecta nada: el atraso es haber sido arrastrada.
-        return self.esta_pendiente and self.dias_arrastrada > 0
+        # de hoy ya no detecta nada: el atraso es haber sido arrastrada. Si
+        # alguien la reprogramo a futuro ya no esta atrasada hoy, aunque el
+        # rastro (fecha_original) se conserve; es el mismo criterio de
+        # visitas_atrasadas.
+        return (
+            self.esta_pendiente
+            and self.fecha_programada <= timezone.localdate()
+            and self.dias_arrastrada > 0
+        )
 
     def __str__(self):
         return f"{self.plan.dispositivo.codigo} - {self.fecha_programada}"
