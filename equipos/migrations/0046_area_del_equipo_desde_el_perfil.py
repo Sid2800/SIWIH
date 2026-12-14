@@ -10,9 +10,12 @@ Los equipos existentes se enlazan por nombre: la `Unidad` cuyo
 unidad con ese nombre el area queda en nulo y la migracion lo imprime, porque
 inventar una unidad aqui ensuciaria un modelo compartido por todo el sistema.
 
-Es reversible: al volver atras se recrean las gestoras a partir del nombre de
-la unidad (deshaciendo la correspondencia de GESTORA_A_UNIDAD), y los equipos sin area vuelven con INDEFINIDO, que es lo que la
-columna obligatoria exigia antes.
+Es reversible, pero con perdida para las filas sin unidad equivalente: al
+volver atras se recrean las gestoras a partir del nombre de la unidad
+(deshaciendo la correspondencia de GESTORA_A_UNIDAD), y los equipos sin area
+vuelven con INDEFINIDO, que es lo que la columna obligatoria exigia antes. El
+nombre de gestora que tenian esas filas no se recupera de la columna: al
+avanzar queda anotado en `observaciones` del equipo, y ahi hay que leerlo.
 """
 
 import django.db.models.deletion
@@ -41,6 +44,15 @@ def enlazar_area_por_nombre(apps, schema_editor):
         if unidad is None:
             # El codigo es una propiedad del modelo real, no del historico.
             sin_unidad.append((f"DISP-{dispositivo.pk:05d}", nombre))
+            # area_gestora se elimina mas abajo: sin esta nota el nombre
+            # viviria solo en la salida de la migracion.
+            nota = f"Área gestora anterior: {nombre}."
+            dispositivo.observaciones = (
+                f"{dispositivo.observaciones}\n{nota}"
+                if dispositivo.observaciones
+                else nota
+            )
+            dispositivo.save(update_fields=["observaciones"])
             continue
         dispositivo.area = unidad
         dispositivo.save(update_fields=["area"])
