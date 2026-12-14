@@ -1651,7 +1651,9 @@ class CatalogoDeActividadesTests(TestCase):
 
     def test_la_misma_linea_escrita_distinto_es_una_sola(self):
         """Sin esto el catalogo se llena de variantes y la sugerencia no sirve."""
-        primera = actividades_service.registrar_actividad("Limpieza general")
+        primera = actividades_service.registrar_actividad(
+                "Limpieza general"
+            )
         segunda = actividades_service.registrar_actividad("limpieza general.")
         tercera = actividades_service.registrar_actividad("  LIMPIEZA GENERAL  ")
 
@@ -1841,7 +1843,9 @@ class OrdenDeTrabajoTests(TestCase):
 
     def test_el_motor_rechaza_la_misma_actividad_dos_veces(self):
         orden = self._orden()
-        actividad = actividades_service.registrar_actividad("Limpieza general")
+        actividad = actividades_service.registrar_actividad(
+                "Limpieza general"
+            )
         ActividadEnOrdenTrabajo.objects.create(
             orden=orden, actividad=actividad, registrado_por=self.usuario
         )
@@ -2740,3 +2744,104 @@ class AislamientoPorAreaTests(TestCase):
         ]
         self.assertIn(orden_bio.pk, ids)
         self.assertIn(orden_sop.pk, ids)
+
+    def _linea(self, orden):
+        return ActividadEnOrdenTrabajo.objects.create(
+            orden=orden,
+            actividad=actividades_service.registrar_actividad("Limpieza general"),
+            registrado_por=self.usuario_biomedico,
+        )
+
+    def _orden(self, creador, visita=None):
+        orden = OrdenTrabajoMantenimiento.objects.create(
+            tipo=(visita or self.visita_de_biomedico).plan.dispositivo.tipo,
+            clase=ClaseMantenimiento.PREVENTIVO,
+            fecha=timezone.localdate(),
+            operario=creador,
+            creado_por=creador,
+        )
+        if visita is not None:
+            EquipoEnOrdenTrabajo.objects.create(
+                orden=orden, dispositivo=visita.plan.dispositivo
+            )
+        return orden
+
+    def test_no_abre_ni_imprime_la_orden_de_otra_area(self):
+        orden = self._orden(self.usuario_biomedico, self.visita_de_biomedico)
+        self.client.force_login(self.usuario_soporte)
+        for nombre in ("orden_trabajo_equipos", "imprimir_orden_equipos"):
+            respuesta = self.client.get(reverse(nombre, args=[orden.pk]))
+            self.assertEqual(respuesta.status_code, 302, nombre)
+            self.assertIn("denegado", respuesta.url, nombre)
+
+        self.client.force_login(self.usuario_biomedico)
+        self.assertEqual(
+            self.client.get(reverse("orden_trabajo_equipos", args=[orden.pk])).status_code,
+            200,
+        )
+
+    def test_no_cierra_la_orden_de_otra_area(self):
+        orden = self._orden(self.usuario_biomedico, self.visita_de_biomedico)
+        self.client.force_login(self.usuario_soporte)
+        # Con una linea escrita la orden se podria cerrar: lo unico que lo
+        # impide es el area.
+        self._linea(orden)
+        respuesta = self.client.post(reverse("cerrar_orden_equipos", args=[orden.pk]))
+        self.assertEqual(respuesta.status_code, 302)
+        orden.refresh_from_db()
+        self.assertEqual(orden.estado, EstadoOrdenTrabajo.ABIERTA)
+
+    def test_no_agrega_ni_quita_equipos_de_la_orden_de_otra_area(self):
+        orden = self._orden(self.usuario_biomedico, self.visita_de_biomedico)
+        fila = orden.equipos.get()
+        otro_equipo = self.visita_de_soporte.plan.dispositivo
+        self.client.force_login(self.usuario_soporte)
+
+        respuesta = self.client.post(
+            reverse("agregar_equipo_orden_equipos", args=[orden.pk]),
+            {"dispositivo": otro_equipo.pk},
+        )
+        self.assertEqual(respuesta.status_code, 403)
+        self.assertEqual(orden.equipos.count(), 1)
+
+        respuesta = self.client.post(
+            reverse("quitar_equipo_orden_equipos", args=[fila.pk])
+        )
+        self.assertEqual(respuesta.status_code, 403)
+        self.assertTrue(EquipoEnOrdenTrabajo.objects.filter(pk=fila.pk).exists())
+
+    def test_no_agrega_ni_quita_actividades_de_la_orden_de_otra_area(self):
+        orden = self._orden(self.usuario_biomedico, self.visita_de_biomedico)
+        linea = self._linea(orden)
+        self.client.force_login(self.usuario_soporte)
+
+        respuesta = self.client.post(
+            reverse("agregar_actividad_orden_equipos", args=[orden.pk]),
+            data=json.dumps({"nombre": "Otra"}),
+            content_type="application/json",
+        )
+        self.assertEqual(respuesta.status_code, 403)
+        self.assertEqual(orden.actividades.count(), 1)
+
+        respuesta = self.client.post(
+            reverse("quitar_actividad_orden_equipos", args=[linea.pk])
+        )
+        self.assertEqual(respuesta.status_code, 403)
+        self.assertTrue(ActividadEnOrdenTrabajo.objects.filter(pk=linea.pk).exists())
+
+    def test_quien_abrio_una_orden_vacia_puede_abrirla(self):
+        orden = self._orden(self.usuario_soporte)
+        self.client.force_login(self.usuario_soporte)
+        respuesta = self.client.get(reverse("orden_trabajo_equipos", args=[orden.pk]))
+        self.assertEqual(respuesta.status_code, 200)
+
+        # Otra area, sin ser quien la abrio, no entra a una orden vacia.
+        self.client.force_login(self.usuario_biomedico)
+        respuesta = self.client.get(reverse("orden_trabajo_equipos", args=[orden.pk]))
+        self.assertEqual(respuesta.status_code, 302)
+
+    def test_el_admin_abre_cualquier_orden(self):
+        orden = self._orden(self.usuario_biomedico, self.visita_de_biomedico)
+        self.client.force_login(self.usuario_admin)
+        respuesta = self.client.get(reverse("orden_trabajo_equipos", args=[orden.pk]))
+        self.assertEqual(respuesta.status_code, 200)

@@ -27,6 +27,8 @@ from .decorators import (
     exige_mantenimiento_equipos,
     exige_mantenimiento_equipos_json,
     exige_pertenencia_a_la_visita,
+    exige_pertenencia_a_la_orden,
+    exige_pertenencia_a_la_orden_json,
     exige_pertenencia_a_la_visita_json,
     exige_ver_equipos,
 )
@@ -695,6 +697,7 @@ def _contexto_de_la_orden(orden, request):
 
 
 @exige_ver_equipos
+@exige_pertenencia_a_la_orden
 @registrar_errores_vista("Error al abrir una orden de trabajo")
 def orden_trabajo(request, orden_id):
     """La hoja: cabecera, equipos atendidos y lo que se hizo."""
@@ -712,6 +715,7 @@ def orden_trabajo(request, orden_id):
 
 
 @exige_mantenimiento_equipos_json
+@exige_pertenencia_a_la_orden_json
 @registrar_errores_vista("Error al agregar un equipo a la orden de trabajo")
 def agregar_equipo_orden(request, orden_id):
     """Suma una fila a la hoja."""
@@ -757,6 +761,7 @@ def agregar_equipo_orden(request, orden_id):
 
 
 @exige_mantenimiento_equipos_json
+@exige_pertenencia_a_la_orden_json
 @registrar_errores_vista("Error al quitar un equipo de la orden de trabajo")
 def quitar_equipo_orden(request, fila_id):
     """Saca una fila de la hoja mientras sigue abierta."""
@@ -794,6 +799,7 @@ def quitar_equipo_orden(request, fila_id):
 
 
 @exige_mantenimiento_equipos_json
+@exige_pertenencia_a_la_orden_json
 @registrar_errores_vista("Error al agregar una actividad a la orden de trabajo")
 def agregar_actividad_orden(request, orden_id):
     """Agrega una linea de lo que se hizo, escrita a mano.
@@ -868,6 +874,7 @@ def agregar_actividad_orden(request, orden_id):
 
 
 @exige_mantenimiento_equipos_json
+@exige_pertenencia_a_la_orden_json
 @registrar_errores_vista("Error al quitar una actividad de la orden de trabajo")
 def quitar_actividad_orden(request, linea_id):
     """Borra una linea de la hoja.
@@ -921,6 +928,7 @@ def sugerir_actividades(request):
 
 
 @exige_mantenimiento_equipos
+@exige_pertenencia_a_la_orden
 @registrar_errores_vista("Error al cerrar una orden de trabajo")
 def cerrar_orden(request, orden_id):
     """Cierra la hoja: a partir de aqui no se toca.
@@ -964,6 +972,7 @@ def cerrar_orden(request, orden_id):
 
 
 @exige_ver_equipos
+@exige_pertenencia_a_la_orden
 @registrar_errores_vista("Error al imprimir una orden de trabajo")
 def imprimir_orden(request, orden_id):
     """La hoja en el formato que el taller venia llenando a mano.

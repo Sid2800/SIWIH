@@ -153,3 +153,24 @@ def puede_ver_calendario_de(user, otro):
     area_ajena = area_de(otro)
 
     return area_ajena is not None and area_ajena in areas_hermanas(user)
+
+
+def puede_actuar_sobre_orden(user, orden):
+    """Abrir o tocar una orden: la de su grupo de areas, o la que abrio.
+
+    Es la misma regla con que el listado decide que ordenes mostrar, para que
+    nadie reciba un 403 sobre una orden que ve en su propia lista. La orden
+    recien creada no tiene equipos y por tanto no tiene area; por eso quien la
+    abrio entra, o quedaria fuera de la pantalla a la que se le redirige.
+    """
+    areas = areas_visibles(user)
+
+    if areas is None:
+        return True
+
+    if orden.creado_por_id == user.pk:
+        return True
+
+    return orden.equipos.filter(
+        dispositivo__area__nombre_unidad__in=areas
+    ).exists()
