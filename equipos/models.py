@@ -2047,7 +2047,9 @@ class VisitaPreventiva(models.Model):
 
     @property
     def esta_atrasada(self):
-        return self.esta_pendiente and self.fecha_programada < timezone.localdate()
+        # El arrastre pasa lo vencido a hoy, de modo que comparar con la fecha
+        # de hoy ya no detecta nada: el atraso es haber sido arrastrada.
+        return self.esta_pendiente and self.dias_arrastrada > 0
 
     def __str__(self):
         return f"{self.plan.dispositivo.codigo} - {self.fecha_programada}"

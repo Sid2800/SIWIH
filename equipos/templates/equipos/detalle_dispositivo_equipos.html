@@ -515,7 +515,7 @@
                             {{ proxima_visita.fecha_programada|date:"d/m/Y" }}
                             {% if proxima_visita.esta_atrasada %}
                                 <small class="equipos-mantenimiento__fecha-vencida">
-                                    atrasado
+                                    atrasado: venía del {{ proxima_visita.fecha_original|date:"d/m/Y" }}, lleva {{ proxima_visita.dias_arrastrada }} día{{ proxima_visita.dias_arrastrada|pluralize }}
                                 </small>
                             {% endif %}
                         {% elif plan_mantenimiento %}

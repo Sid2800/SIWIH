@@ -3055,3 +3055,23 @@ class ArrastreDeVisitasTests(TestCase):
         )
         self.assertEqual(list(visitas_atrasadas()), [arrastrada])
         self.assertNotIn(al_dia, visitas_atrasadas())
+
+    def test_una_visita_arrastrada_esta_atrasada_y_se_ve_en_el_detalle(self):
+        visita = self._visita(fecha=datetime.date(2026, 12, 1))
+        self.assertFalse(visita.esta_atrasada)
+        arrastrar_pendientes(hoy=datetime.date(2026, 12, 5))
+        visita.refresh_from_db()
+        self.assertTrue(visita.esta_atrasada)
+
+        self.client.force_login(self.usuario)
+        # El detalle consulta el servidor de imagenes, que en pruebas no existe.
+        from unittest import mock
+
+        with mock.patch(
+            "equipos.views_inventario.MediaService.obtener_imagenes_dispositivo",
+            return_value=([], None),
+        ):
+            respuesta = self.client.get(
+                reverse("detalle_dispositivo_equipos", args=[self.dispositivo.pk])
+            )
+        self.assertContains(respuesta, "venía del 01/12/2026")
