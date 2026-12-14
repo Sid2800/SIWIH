@@ -31,6 +31,7 @@ from .services.calendario_service import (
     omitir_visita,
     regenerar_visitas,
     registrar_realizacion,
+    visitas_atrasadas,
 )
 from .services.area_service import area_de, areas_hermanas, grupo_de
 from .services.garantia_service import calcular_estado_garantia
@@ -2686,35 +2687,32 @@ class AislamientoPorAreaTests(TestCase):
 
     def test_el_panel_solo_cuenta_lo_de_su_grupo(self):
         self.client.force_login(self.usuario_soporte)
-        # El panel arrastra lo vencido a hoy antes de listar, de modo que lo
-        # que ayer era atraso se ve ahora entre las proximas, con su fecha
-        # original. El aislamiento por area se comprueba sobre esa lista.
         respuesta = self.client.get(reverse("panel_mantenimiento_equipos"))
-        self.assertNotIn(self.visita_de_biomedico, respuesta.context["proximas"])
-        self.assertNotIn(self.visita_sin_area, respuesta.context["proximas"])
-        self.assertIn(self.visita_de_soporte, respuesta.context["proximas"])
+        self.assertNotIn(self.visita_de_biomedico, respuesta.context["atrasadas"])
+        self.assertNotIn(self.visita_sin_area, respuesta.context["atrasadas"])
+        self.assertIn(self.visita_de_soporte, respuesta.context["atrasadas"])
 
     def test_el_panel_del_grupo_ve_a_las_dos_ramas(self):
         self.client.force_login(self.usuario_mantenimiento)
         respuesta = self.client.get(reverse("panel_mantenimiento_equipos"))
-        self.assertIn(self.visita_de_biomedico, respuesta.context["proximas"])
-        self.assertNotIn(self.visita_de_soporte, respuesta.context["proximas"])
+        self.assertIn(self.visita_de_biomedico, respuesta.context["atrasadas"])
+        self.assertNotIn(self.visita_de_soporte, respuesta.context["atrasadas"])
 
     def test_quien_no_tiene_area_ve_el_panel_vacio(self):
         self.client.force_login(self.usuario_sin_area)
         respuesta = self.client.get(reverse("panel_mantenimiento_equipos"))
-        self.assertEqual(list(respuesta.context["proximas"]), [])
+        self.assertEqual(list(respuesta.context["atrasadas"]), [])
 
     def test_el_admin_ve_todo_en_el_panel(self):
         self.client.force_login(self.usuario_admin)
         respuesta = self.client.get(reverse("panel_mantenimiento_equipos"))
-        proximas = list(respuesta.context["proximas"])
+        atrasadas = list(respuesta.context["atrasadas"])
         for visita in (
             self.visita_de_biomedico,
             self.visita_de_soporte,
             self.visita_sin_area,
         ):
-            self.assertIn(visita, proximas)
+            self.assertIn(visita, atrasadas)
 
     def test_el_listado_de_ordenes_solo_trae_las_de_su_area(self):
         def orden_para(visita, creador):
@@ -3030,3 +3028,30 @@ class ArrastreDeVisitasTests(TestCase):
         self.assertEqual(visita.fecha_programada, datetime.date(2026, 12, 8))
         # Lo que cuenta es el dia que le toco por primera vez en esta ronda.
         self.assertEqual(visita.fecha_original, datetime.date(2026, 12, 3))
+
+    def test_regenerar_no_borra_una_visita_arrastrada(self):
+        """Realizar otra visita del plan no puede borrar el rastro del atraso."""
+        visita = self._visita(fecha=datetime.date(2026, 12, 1))
+        plan = visita.plan
+        arrastrar_pendientes(hoy=datetime.date(2026, 12, 5))
+        otra = VisitaPreventiva.objects.create(
+            plan=plan, fecha_programada=datetime.date(2027, 6, 1)
+        )
+
+        registrar_realizacion(otra, datetime.date(2026, 12, 5))
+        visita.refresh_from_db()
+        self.assertEqual(visita.fecha_original, datetime.date(2026, 12, 1))
+        self.assertEqual(visita.dias_arrastrada, 4)
+
+        omitir_visita(visita, "sin repuesto")
+        visita.refresh_from_db()
+        self.assertEqual(visita.fecha_original, datetime.date(2026, 12, 1))
+
+    def test_la_lista_de_atrasadas_sigue_el_arrastre(self):
+        arrastrada = self._visita(fecha=datetime.date(2026, 12, 1))
+        arrastrar_pendientes(hoy=datetime.date(2026, 12, 5))
+        al_dia = VisitaPreventiva.objects.create(
+            plan=arrastrada.plan, fecha_programada=datetime.date(2026, 12, 20)
+        )
+        self.assertEqual(list(visitas_atrasadas()), [arrastrada])
+        self.assertNotIn(al_dia, visitas_atrasadas())

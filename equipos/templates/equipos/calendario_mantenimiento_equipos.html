@@ -70,7 +70,7 @@
                 {% for visita in atrasadas %}
                     <li>
                         <span class="equipos-mantenimiento__fecha-vencida">
-                            {{ visita.fecha_programada|date:"d/m/Y" }}
+                            {{ visita.fecha_original|date:"d/m/Y" }}
                         </span>
                         <a href="{% url 'detalle_dispositivo_equipos' visita.plan.dispositivo_id %}">
                             {{ visita.plan.dispositivo.codigo }}

@@ -68,7 +68,8 @@
                     {% for visita in atrasadas %}
                         <tr>
                             <td class="equipos-mantenimiento__fecha-vencida">
-                                {{ visita.fecha_programada|date:"d/m/Y" }}
+                                {{ visita.fecha_original|date:"d/m/Y" }}
+                                <small>lleva {{ visita.dias_arrastrada }} día{{ visita.dias_arrastrada|pluralize }}</small>
                             </td>
                             <td>
                                 <a href="{% url 'detalle_dispositivo_equipos' visita.plan.dispositivo_id %}">

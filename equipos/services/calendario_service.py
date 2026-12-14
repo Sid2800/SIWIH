@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from django.db import transaction
+from django.db.models import F, Q
 from django.utils import timezone
 
 from ..models import (
@@ -49,6 +50,10 @@ def horizonte_del_calendario(hoy=None):
     Cada visita realizada empuja el horizonte hacia adelante.
     """
     return sumar_meses(hoy or timezone.localdate(), HORIZONTE_PREVENTIVO_MESES)
+
+
+# Lo que una regeneracion no puede borrar de las visitas programadas.
+_ES_INTOCABLE = Q(movida_a_mano=True) | Q(fecha_original__isnull=False)
 
 
 def _ancla_de(plan):
@@ -77,11 +82,15 @@ def _visitas_intocables(plan):
     Son las que alguien movio a mano. Se movieron por un motivo que el calculo
     no conoce -una compra, un permiso, una sala cerrada por obra- y devolverlas
     a la fecha calculada seria deshacer una decision tomada.
+
+    Tambien las arrastradas: una visita con fecha original es el rastro de
+    un incumplimiento, un hecho y no una intencion. Regenerarla la borraria
+    y la redibujaria en su fecha calculada, y el atraso desapareceria.
     """
     return list(
         plan.visitas.filter(
+            _ES_INTOCABLE,
             estado=EstadoVisitaPreventiva.PROGRAMADA,
-            movida_a_mano=True,
         ).values_list("fecha_programada", flat=True)
     )
 
@@ -119,14 +128,14 @@ def regenerar_visitas(plan, hoy=None):
         # Un plan desactivado no ocupa el calendario de nadie. Lo realizado
         # se queda como historial.
         plan.visitas.filter(
+            ~_ES_INTOCABLE,
             estado=EstadoVisitaPreventiva.PROGRAMADA,
-            movida_a_mano=False,
         ).delete()
         return []
 
     plan.visitas.filter(
+        ~_ES_INTOCABLE,
         estado=EstadoVisitaPreventiva.PROGRAMADA,
-        movida_a_mano=False,
     ).delete()
 
     ancla = _ancla_de(plan)
@@ -416,16 +425,19 @@ def calendario_de(responsable, desde, hasta, solo_pendientes=True, areas=None):
 
 
 def visitas_atrasadas(responsable=None, areas=None):
-    """Lo que ya paso de fecha y sigue sin hacerse.
+    """Lo que viene arrastrado: se debia y sigue sin hacerse.
 
-    Es la consulta que importa de verdad: un calendario sin esta lista deja
-    que un preventivo vencido desaparezca de la pantalla al pasar su semana.
+    Es la consulta que importa de verdad. Como el arrastre pasa lo vencido a
+    hoy, preguntar por fechas pasadas ya no devuelve nada; lo que distingue
+    un atraso de trabajo normal es que la fecha programada dejo de ser la
+    original. Se ordena por la mas vieja primero.
     """
     visitas = (
         VisitaPreventiva.objects.filter(
             estado=EstadoVisitaPreventiva.PROGRAMADA,
             plan__activo=True,
-            fecha_programada__lt=timezone.localdate(),
+            fecha_original__isnull=False,
+            fecha_programada__gt=F("fecha_original"),
         )
         .select_related(
             "plan",
@@ -433,7 +445,7 @@ def visitas_atrasadas(responsable=None, areas=None):
             "plan__dispositivo",
             "plan__dispositivo__tipo",
         )
-        .order_by("fecha_programada")
+        .order_by("fecha_original", "id")
     )
 
     if responsable is not None:
