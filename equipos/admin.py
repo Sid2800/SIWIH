@@ -3,7 +3,6 @@ from django.contrib import admin
 from .models import (
     ActividadEnOrdenTrabajo,
     ActividadMantenimiento,
-    AreaGestora,
     CategoriaEquipo,
     AsignacionDispositivo,
     BajaDispositivo,
@@ -71,13 +70,6 @@ class ModeloDispositivoAdmin(admin.ModelAdmin):
     autocomplete_fields = ("tipo", "marca")
 
 
-@admin.register(AreaGestora)
-class AreaGestoraAdmin(admin.ModelAdmin):
-    list_display = ("nombre", "activo")
-    list_filter = ("activo",)
-    search_fields = ("nombre",)
-
-
 @admin.register(ColorDispositivo)
 class ColorDispositivoAdmin(admin.ModelAdmin):
     list_display = ("nombre", "activo")
@@ -101,7 +93,7 @@ class DispositivoAdmin(admin.ModelAdmin):
         "tipo",
         "marca",
         "modelo",
-        "area_gestora",
+        "area",
         "modalidad_procedencia",
         "procedencia",
         "numero_serie",
@@ -114,7 +106,7 @@ class DispositivoAdmin(admin.ModelAdmin):
         "tipo",
         "marca",
         "modelo",
-        "area_gestora",
+        "area",
         "modalidad_procedencia",
         "procedencia",
         "colores",
@@ -126,7 +118,7 @@ class DispositivoAdmin(admin.ModelAdmin):
         "tipo__nombre",
         "marca__nombre",
         "modelo__nombre",
-        "area_gestora__nombre",
+        "area__nombre_unidad",
         "procedencia__nombre",
         "numero_referencia",
         "colores__nombre",
@@ -138,7 +130,7 @@ class DispositivoAdmin(admin.ModelAdmin):
         "tipo",
         "marca",
         "modelo",
-        "area_gestora",
+        "area",
         "procedencia",
         "creado_por",
         "modificado_por",

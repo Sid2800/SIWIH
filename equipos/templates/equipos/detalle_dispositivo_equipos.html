@@ -247,7 +247,7 @@
                 <div><dt>Tipo de tecnología</dt><dd>{{ dispositivo.tecnologia|default:"SIN DEFINIR" }}</dd></div>
                 <div><dt>Marca</dt><dd>{{ dispositivo.marca|default:"INDEFINIDO" }}</dd></div>
                 <div><dt>Modelo</dt><dd>{{ dispositivo.modelo|default:"INDEFINIDO" }}</dd></div>
-                <div><dt>Area gestora</dt><dd>{{ dispositivo.area_gestora|default:"INDEFINIDO" }}</dd></div>
+                <div><dt>Area</dt><dd>{{ dispositivo.area.nombre_unidad|default:"SIN AREA" }}</dd></div>
                 {# En orden: el primero es el principal, los demas lo acompanan. #}
                 <div>
                     <dt>Colores</dt>

@@ -90,11 +90,11 @@
             <div class="equipos-listado__filtro">
                 <div class="equipos-listado__campo-icono">
                     <i class="bi bi-diagram-3"></i>
-                    <select class="formularioCampo-select" id="filtro_area_gestora" name="area_gestora">
-                        <option value="">Todas las gestorías</option>
-                        {% for area_gestora in area_gestora_choices %}
-                            <option value="{{ area_gestora.id }}" {% if filtros.area_gestora == area_gestora.id|stringformat:"s" %}selected{% endif %}>
-                                {{ area_gestora.nombre }}
+                    <select class="formularioCampo-select" id="filtro_area" name="area">
+                        <option value="">Todas las áreas</option>
+                        {% for area in area_choices %}
+                            <option value="{{ area.id }}" {% if filtros.area == area.id|stringformat:"s" %}selected{% endif %}>
+                                {{ area.nombre_unidad }}
                             </option>
                         {% endfor %}
                     </select>

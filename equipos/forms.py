@@ -13,7 +13,6 @@ from usuario.models import PerfilUnidad
 
 from .models import (
     ActividadEnOrdenTrabajo,
-    AreaGestora,
     BajaDispositivo,
     CategoriaEquipo,
     ColorDispositivo,
@@ -572,7 +571,6 @@ class DispositivoCreateForm(forms.ModelForm):
             "tipo",
             "marca",
             "modelo",
-            "area_gestora",
             "modalidad_procedencia",
             "procedencia",
             "numero_referencia",
@@ -604,12 +602,6 @@ class DispositivoCreateForm(forms.ModelForm):
                 attrs={
                     "class": "formularioCampo-select",
                     "id": "modelo_dispositivo",
-                }
-            ),
-            "area_gestora": forms.Select(
-                attrs={
-                    "class": "formularioCampo-select",
-                    "id": "area_gestora_dispositivo",
                 }
             ),
             "modalidad_procedencia": forms.Select(
@@ -738,7 +730,6 @@ class DispositivoCreateForm(forms.ModelForm):
         filtro_tipo = Q(activo=True)
         filtro_marca = Q(activo=True)
         filtro_modelo = Q(activo=True)
-        filtro_area_gestora = Q(activo=True)
         filtro_color = Q(activo=True)
         filtro_procedencia = Q(activo=True)
 
@@ -749,8 +740,6 @@ class DispositivoCreateForm(forms.ModelForm):
                 filtro_marca |= Q(pk=self.instance.marca_id)
             if self.instance.modelo_id:
                 filtro_modelo |= Q(pk=self.instance.modelo_id)
-            if self.instance.area_gestora_id:
-                filtro_area_gestora |= Q(pk=self.instance.area_gestora_id)
             # Un color desactivado despues del registro sigue apareciendo en la
             # edicion del equipo que lo usa, para no borrarlo sin querer.
             colores_en_uso = list(
@@ -814,10 +803,6 @@ class DispositivoCreateForm(forms.ModelForm):
         self.fields["marca"].widget.attrs["data-url-marcas"] = reverse(
             "buscar_marcas_equipos"
         )
-        self.fields["area_gestora"].queryset = AreaGestora.objects.filter(
-            filtro_area_gestora
-        ).exclude(nombre="INDEFINIDO")
-        self.fields["area_gestora"].empty_label = "Seleccione el area gestora"
         self.fields["procedencia"].queryset = Procedencia.objects.filter(
             filtro_procedencia
         )

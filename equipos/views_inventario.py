@@ -12,10 +12,10 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
+from servicio.models import Unidad
 from core.services.server_image.media_service import MediaService
 from .forms import DispositivoCreateForm, ImagenDispositivoForm
 from .models import (
-    AreaGestora,
     AsignacionDispositivo,
     CategoriaEquipo,
     Dispositivo,
@@ -27,6 +27,7 @@ from .models import (
 )
 from .decorators import exige_editar_equipos, exige_ver_equipos
 from .permisos import puede_visualizar_equipos
+from .services.area_service import AREAS_DE_MANTENIMIENTO, unidad_de
 from .services.garantia_service import calcular_estado_garantia
 from .view_helpers import (
     _obtener_asignacion_actual,
@@ -117,6 +118,8 @@ def registrar_dispositivo(request):
             with transaction.atomic():
                 dispositivo = form.save(commit=False)
                 dispositivo.creado_por = request.user
+                # El area no se pregunta: es la de quien registra.
+                dispositivo.area = unidad_de(request.user)
                 dispositivo.modificado_por = request.user
                 dispositivo.save()
                 # Los colores van en su propia tabla y con su orden, asi que
@@ -265,13 +268,21 @@ def _prefetch_asignacion_activa():
     )
 
 
+def _areas_para_filtro():
+    # Solo las unidades que hacen mantenimiento: son las unicas que pueden
+    # tener equipos, y el filtro no debe ofrecer el resto del hospital.
+    return Unidad.objects.filter(
+        nombre_unidad__in=AREAS_DE_MANTENIMIENTO
+    ).order_by("nombre_unidad")
+
+
 def _obtener_dispositivos_base():
     # Query base compartida por listado y busqueda.
     return Dispositivo.objects.select_related(
         "tipo",
         "marca",
         "modelo",
-        "area_gestora",
+        "area",
         "procedencia",
     ).prefetch_related("colores_asignados__color", _prefetch_asignacion_activa())
 
@@ -337,7 +348,7 @@ def listado_dispositivos(request):
     filtro_tipo = request.GET.get("tipo", "").strip()
     filtro_marca = request.GET.get("marca", "").strip()
     filtro_modelo = request.GET.get("modelo", "").strip()
-    filtro_area_gestora = request.GET.get("area_gestora", "").strip()
+    filtro_area = request.GET.get("area", "").strip()
 
     dispositivos = _aplicar_busqueda_dispositivos(
         _obtener_dispositivos_base(),
@@ -373,9 +384,9 @@ def listado_dispositivos(request):
     if modelo_id:
         dispositivos = dispositivos.filter(modelo_id=modelo_id)
 
-    area_gestora_id = _parametro_entero(filtro_area_gestora)
-    if area_gestora_id:
-        dispositivos = dispositivos.filter(area_gestora_id=area_gestora_id)
+    area_id = _parametro_entero(filtro_area)
+    if area_id:
+        dispositivos = dispositivos.filter(area_id=area_id)
 
 
     dispositivos = _ordenar_dispositivos(dispositivos)
@@ -406,7 +417,7 @@ def listado_dispositivos(request):
                 "tipo": filtro_tipo,
                 "marca": filtro_marca,
                 "modelo": filtro_modelo,
-                "area_gestora": filtro_area_gestora,
+                "area": filtro_area,
             },
             "estado_choices": [
                 {"value": str(valor), "label": etiqueta}
@@ -424,9 +435,7 @@ def listado_dispositivos(request):
             "modelo_choices": ModeloDispositivo.objects.filter(activo=True).order_by(
                 "nombre"
             ),
-            "area_gestora_choices": AreaGestora.objects.filter(activo=True).order_by(
-                "nombre"
-            ),
+            "area_choices": _areas_para_filtro(),
         },
     )
 
@@ -467,7 +476,7 @@ def detalle_dispositivo(request, dispositivo_id):
             "tipo",
             "marca",
             "modelo",
-            "area_gestora",
+            "area",
             "procedencia",
             "tipo__categoria",
             "baja__registrado_por",
@@ -563,7 +572,7 @@ def editar_dispositivo(request, dispositivo_id):
             "tipo",
             "marca",
             "modelo",
-            "area_gestora",
+            "area",
             "procedencia",
         ).prefetch_related("colores_asignados__color"),
         pk=dispositivo_id,
@@ -707,23 +716,23 @@ def agregar_imagen_dispositivo(request, dispositivo_id):
 @exige_ver_equipos
 @registrar_errores_vista("Error en busqueda de equipos")
 def buscar_dispositivo(request):
-    # Busqueda rapida. Muestra resultados cuando hay texto o filtro de gestoria.
+    # Busqueda rapida. Muestra resultados cuando hay texto o filtro de area.
     consulta = request.GET.get("q", "").strip()
-    filtro_area_gestora = request.GET.get("area_gestora", "").strip()
+    filtro_area = request.GET.get("area", "").strip()
     dispositivos = Dispositivo.objects.none()
     page_obj = None
     rango_paginas = []
     total_dispositivos = 0
 
-    if consulta or filtro_area_gestora:
+    if consulta or filtro_area:
         dispositivos = _aplicar_busqueda_dispositivos(
             _obtener_dispositivos_base(),
             consulta,
         )
 
-        area_gestora_id = _parametro_entero(filtro_area_gestora)
-        if area_gestora_id:
-            dispositivos = dispositivos.filter(area_gestora_id=area_gestora_id)
+        area_id = _parametro_entero(filtro_area)
+        if area_id:
+            dispositivos = dispositivos.filter(area_id=area_id)
 
         dispositivos = _ordenar_dispositivos(dispositivos)
         paginador = Paginator(dispositivos, 10)
@@ -750,10 +759,8 @@ def buscar_dispositivo(request):
             "total_dispositivos": total_dispositivos,
             "querystring": query_params.urlencode(),
             "filtros": {
-                "area_gestora": filtro_area_gestora,
+                "area": filtro_area,
             },
-            "area_gestora_choices": AreaGestora.objects.filter(activo=True).order_by(
-                "nombre"
-            ),
+            "area_choices": _areas_para_filtro(),
         },
     )

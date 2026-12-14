@@ -9,6 +9,7 @@ La agrupacion de areas que comparten numeracion de ordenes vive solo en
 `GRUPOS_DE_NUMERACION`, porque no esta cerrada y asi se cambia en un sitio.
 """
 
+from servicio.models import Unidad
 from usuario.models import PerfilUnidad
 
 AREAS_DE_MANTENIMIENTO = ("SOPORTE TECNOLOGICO", "BIOMEDICO", "MANTENIMIENTO")
@@ -37,6 +38,19 @@ def area_de(user):
         .values_list("servicio_unidad__nombre_unidad", flat=True)
     )
     return nombres.first()
+
+
+def unidad_de(user):
+    """La `Unidad` del area del usuario, o None si no tiene area.
+
+    `area_de` devuelve el nombre; quien necesita guardar el area en una llave
+    foranea (el alta del equipo) la pide aqui, para que la regla de cual es
+    el area siga en un solo modulo.
+    """
+    nombre = area_de(user)
+    if nombre is None:
+        return None
+    return Unidad.objects.filter(nombre_unidad=nombre).first()
 
 
 def grupo_de(area):

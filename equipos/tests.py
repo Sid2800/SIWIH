@@ -12,6 +12,7 @@ import json
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
+from django.db.models import ProtectedError
 from django.db.utils import IntegrityError
 from django.test import TestCase
 from django.urls import reverse
@@ -34,6 +35,7 @@ from .services.area_service import area_de, areas_hermanas, grupo_de
 from .services.garantia_service import calcular_estado_garantia
 from .forms import (
     ColoresOrdenadosField,
+    DispositivoCreateForm,
     MarcaEnTipoForm,
     TipoCatalogoForm,
 )
@@ -41,11 +43,12 @@ from .models import (
     ActividadEnOrdenTrabajo,
     ActividadMantenimiento,
     ActividadTipoDispositivo,
-    AreaGestora,
     AsignacionDispositivo,
     CategoriaEquipo,
     ColorDispositivo,
+    CriticidadDispositivo,
     Dispositivo,
+    EstadoDispositivo,
     EstadoGarantiaDispositivo,
     GarantiaDispositivo,
     MarcaDispositivo,
@@ -97,9 +100,6 @@ def _dispositivo_de_prueba(usuario):
         tipo=tipo,
         marca=marca,
         modelo=modelo,
-        area_gestora=AreaGestora.objects.create(
-            nombre="AREA DE PRUEBA %s" % usuario.pk
-        ),
         modalidad_procedencia=ModalidadProcedencia.COMPRA,
         procedencia=procedencia,
         creado_por=usuario,
@@ -118,7 +118,6 @@ class GarantiaCalculadaTests(TestCase):
             categoria=cls.categoria,
             tecnologia=TecnologiaEquipo.objects.get(nombre="ELECTRONICO"),
         )
-        cls.area = AreaGestora.objects.get(nombre="BIOMEDICA")
         cls.procedencia = Procedencia.objects.create(
             nombre="PROVEEDOR",
             tipo=TipoProcedencia.EMPRESA,
@@ -127,7 +126,6 @@ class GarantiaCalculadaTests(TestCase):
     def _crear_equipo(self):
         return Dispositivo.objects.create(
             tipo=self.tipo,
-            area_gestora=self.area,
             modalidad_procedencia=ModalidadProcedencia.COMPRA,
             procedencia=self.procedencia,
             creado_por=self.usuario,
@@ -229,7 +227,6 @@ class HistorialGarantiasTests(TestCase):
     def setUp(self):
         self.equipo = Dispositivo.objects.create(
             tipo=self.tipo,
-            area_gestora=AreaGestora.objects.get(nombre="BIOMEDICA"),
             modalidad_procedencia=ModalidadProcedencia.COMPRA,
             procedencia=self.procedencia,
             creado_por=self.usuario,
@@ -424,7 +421,6 @@ class UbicacionAsignacionTests(TestCase):
             categoria=cls.categoria,
             tecnologia=TecnologiaEquipo.objects.get(nombre="ELECTRONICO"),
         )
-        cls.area = AreaGestora.objects.get(nombre="BIOMEDICA")
         cls.procedencia = Procedencia.objects.create(
             nombre="PROVEEDOR",
             tipo=TipoProcedencia.EMPRESA,
@@ -443,7 +439,6 @@ class UbicacionAsignacionTests(TestCase):
     def test_la_ubicacion_dice_si_es_clinica(self):
         equipo = Dispositivo.objects.create(
             tipo=self.tipo,
-            area_gestora=self.area,
             modalidad_procedencia=ModalidadProcedencia.COMPRA,
             procedencia=self.procedencia,
             creado_por=self.usuario,
@@ -486,7 +481,6 @@ class ColoresEquipoTests(TestCase):
     def _crear_equipo(self):
         return Dispositivo.objects.create(
             tipo=self.tipo,
-            area_gestora=AreaGestora.objects.get(nombre="ANALOGICA"),
             modalidad_procedencia=ModalidadProcedencia.DONACION,
             procedencia=self.procedencia,
             creado_por=self.usuario,
@@ -589,7 +583,6 @@ class CascadaTipoMarcaModeloTests(TestCase):
             marca=cls.epson,
             nombre="L3250",
         )
-        cls.area = AreaGestora.objects.get(nombre="INFORMATICA")
         cls.procedencia = Procedencia.objects.create(
             nombre="PROVEEDOR",
             tipo=TipoProcedencia.EMPRESA,
@@ -598,7 +591,6 @@ class CascadaTipoMarcaModeloTests(TestCase):
     def _equipo(self, **extra):
         return Dispositivo(
             tipo=self.impresora,
-            area_gestora=self.area,
             modalidad_procedencia=ModalidadProcedencia.COMPRA,
             procedencia=self.procedencia,
             creado_por=self.usuario,
@@ -2188,7 +2180,6 @@ class RegistrarVisitaDesdeElCalendarioTests(TestCase):
             tipo=cls.primero.tipo,
             marca=cls.primero.marca,
             modelo=cls.primero.modelo,
-            area_gestora=cls.primero.area_gestora,
             modalidad_procedencia=cls.primero.modalidad_procedencia,
             procedencia=cls.primero.procedencia,
             creado_por=cls.usuario,
@@ -2406,3 +2397,97 @@ class AreaDelUsuarioTests(TestCase):
     def test_con_varios_perfiles_gana_el_de_mantenimiento(self):
         # Review Focus 2: determinista, no el primero que devuelva la base.
         self.assertEqual(area_de(self.usuario_con_dos_perfiles), "BIOMEDICO")
+
+
+class AreaDelEquipoTests(TestCase):
+    """El area del equipo sale de quien lo registra; nadie la elige."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from usuario.models import PerfilUnidad
+
+        cls.admin = User.objects.create_superuser("zz_area_admin", password="x")
+        cls.unidad_biomedico = Unidad.objects.create(
+            nombre_unidad="BIOMEDICO",
+            nombre_corto_unidad="BIO",
+            creado_por=cls.admin,
+            modificado_por=cls.admin,
+        )
+        # Superusuario para pasar el permiso de edicion; lo que se prueba es
+        # el area, que viene del perfil y no del permiso.
+        cls.usuario_biomedico = User.objects.create_superuser(
+            "zz_area_bio", password="x"
+        )
+        PerfilUnidad.objects.create(
+            usuario=cls.usuario_biomedico,
+            servicio_unidad=cls.unidad_biomedico,
+            rol="digitador",
+        )
+        cls.tipo = TipoDispositivo.objects.create(
+            nombre="MONITOR",
+            categoria=CategoriaEquipo.objects.get(nombre="MEDICO"),
+            tecnologia=TecnologiaEquipo.objects.get(nombre="ELECTRONICO"),
+        )
+        cls.procedencia = Procedencia.objects.create(
+            nombre="PROVEEDOR",
+            tipo=TipoProcedencia.EMPRESA,
+        )
+        cls.empleado = Empleado.objects.create(
+            dni="0801199099999",
+            primer_nombre="ANA",
+            primer_apellido="LOPEZ",
+            estado=EstadoRegistro.ACTIVO,
+            creado_por=cls.admin,
+            modificado_por=cls.admin,
+        )
+        cls.ubicacion = ExpedienteUbicacion.objects.create(
+            unidad_no_clinica=cls.unidad_biomedico,
+            tipo=ExpedienteUbicacion.TIPO_NO_CLINICA,
+        )
+
+    def _alta(self, usuario):
+        """Registra un equipo por la vista, como lo haria el usuario."""
+        from io import BytesIO
+        from unittest import mock
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from PIL import Image
+
+        imagen = BytesIO()
+        Image.new("RGB", (4, 4)).save(imagen, "WEBP")
+        datos = {
+            "tipo": self.tipo.pk,
+            "modalidad_procedencia": ModalidadProcedencia.COMPRA,
+            "procedencia": self.procedencia.pk,
+            "estado": EstadoDispositivo.OPERATIVO,
+            "criticidad": CriticidadDispositivo.MEDIA,
+            "ubicacion": self.ubicacion.pk,
+            "responsable": self.empleado.pk,
+            "foto_general": SimpleUploadedFile(
+                "foto.webp", imagen.getvalue(), content_type="image/webp"
+            ),
+        }
+        self.client.force_login(usuario)
+        # La foto va a otro servidor; aqui solo importa que el alta termine.
+        with mock.patch(
+            "equipos.views_inventario.MediaService.subir_imagen_dispositivo",
+            return_value={"ok": True},
+        ):
+            respuesta = self.client.post(
+                reverse("registrar_dispositivo_equipos"), datos
+            )
+        self.assertEqual(respuesta.status_code, 302, getattr(respuesta, "context", None) and respuesta.context["form"].errors)
+        return Dispositivo.objects.get()
+
+    def test_el_alta_toma_el_area_de_quien_registra(self):
+        dispositivo = self._alta(usuario=self.usuario_biomedico)
+        self.assertEqual(dispositivo.area, self.unidad_biomedico)
+
+    def test_no_se_puede_borrar_una_unidad_con_equipos(self):
+        self._alta(usuario=self.usuario_biomedico)
+        with self.assertRaises(ProtectedError):
+            self.unidad_biomedico.delete()
+
+    def test_el_formulario_ya_no_pide_el_area(self):
+        self.assertNotIn("area_gestora", DispositivoCreateForm().fields)
+        self.assertNotIn("area", DispositivoCreateForm().fields)

@@ -25,7 +25,7 @@ def ficha_activo_fijo_pdf(request, dispositivo_id):
             "tipo",
             "marca",
             "modelo",
-            "area_gestora",
+            "area",
             "procedencia",
         ),
         pk=dispositivo_id,
@@ -81,7 +81,7 @@ def qr_dispositivo(request, dispositivo_id):
             "tipo",
             "marca",
             "modelo",
-            "area_gestora",
+            "area",
         ),
         pk=dispositivo_id,
     )

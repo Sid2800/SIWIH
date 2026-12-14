@@ -61,7 +61,7 @@
             <div><dt>Número de serie</dt><dd>{{ dispositivo.numero_serie|default:"INDEFINIDO" }}</dd></div>
             <div><dt>Ficha</dt><dd>{{ dispositivo.inventario_numero_ficha|default:"NO APLICA" }}</dd></div>
             <div><dt>Bienes nacionales</dt><dd>{{ dispositivo.inventario_bienes_nacionales|default:"NO APLICA" }}</dd></div>
-            <div><dt>Área gestora</dt><dd>{{ dispositivo.area_gestora|default:"INDEFINIDO" }}</dd></div>
+            <div><dt>Área</dt><dd>{{ dispositivo.area.nombre_unidad|default:"SIN AREA" }}</dd></div>
             <div><dt>Estado actual</dt><dd>{{ dispositivo.get_estado_display }}</dd></div>
             <div><dt>Criticidad</dt><dd>{{ dispositivo.get_criticidad_display }}</dd></div>
             <div><dt>Ubicación</dt><dd>{{ asignacion_actual.ubicacion|default:"SIN ASIGNACIÓN" }}</dd></div>

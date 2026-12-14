@@ -484,35 +484,6 @@ class ModeloDispositivo(models.Model):
         return self.nombre
 
 
-class AreaGestora(models.Model):
-    nombre = models.CharField(max_length=100, unique=True)
-    descripcion = models.CharField(max_length=250, blank=True)
-    activo = models.BooleanField(default=True, db_index=True)
-
-    class Meta:
-        db_table = "equipo_area_gestora"
-        verbose_name = "Area gestora"
-        verbose_name_plural = "Areas gestoras"
-        ordering = ["nombre"]
-
-    def clean(self):
-        # Area administrativa o tecnica que maneja el registro del equipo.
-        self.nombre = normalizar_nombre_catalogo(self.nombre)
-        if not self.nombre:
-            raise ValidationError({"nombre": "Debe ingresar el area gestora."})
-        if self.nombre == "INDEFINIDO":
-            raise ValidationError({
-                "nombre": "El area gestora debe ser un area real."
-            })
-
-    def save(self, *args, **kwargs):
-        self.full_clean()
-        return super().save(*args, **kwargs)
-
-    def __str__(self):
-        return self.nombre
-
-
 class ColorDispositivo(models.Model):
     nombre = models.CharField(max_length=100, unique=True)
     descripcion = models.CharField(max_length=250, blank=True)
@@ -600,10 +571,18 @@ class Dispositivo(models.Model):
         null=True,
         blank=True,
     )
-    area_gestora = models.ForeignKey(
-        AreaGestora,
+    # El area no se elige: se toma del perfil de quien registra el equipo.
+    # Va como llave y no como texto porque renombrar una unidad exige permiso
+    # y en la practica se crea una nueva; PROTECT impide borrar una unidad que
+    # aun tenga equipos. Nula porque quien registra puede no tener area de
+    # mantenimiento, y no se debe inventar una.
+    area = models.ForeignKey(
+        "servicio.Unidad",
         on_delete=models.PROTECT,
-        related_name="dispositivos",
+        related_name="equipos_gestionados",
+        db_index=True,
+        null=True,
+        blank=True,
     )
     modalidad_procedencia = models.PositiveSmallIntegerField(
         choices=ModalidadProcedencia.choices,
