@@ -31,10 +31,14 @@ COLOR_REALIZADA = "#2e7d32"
 COLOR_OMITIDA = "#757575"
 COLOR_TEXTO = "#ffffff"
 
-_PRIMER_HUECO = time(7, 0)
+# La ventana horaria es la misma con que calendarioMantenimiento.js crea la
+# rejilla (startHour 7, endHour 17). Un hueco fuera de ella cuenta como
+# colocado pero no se ve, y nunca llegaria a la lista de "sin lugar".
+_HORA_INICIO = 7
+_HORA_FIN = 17
+_PRIMER_HUECO = time(_HORA_INICIO, 0)
 _MINUTOS_POR_HUECO = 10
-# Del primer hueco hasta antes de medianoche; pasarse de ahi cruzaria de dia.
-_HUECOS_POR_DIA = (24 * 60 - 7 * 60) // _MINUTOS_POR_HUECO
+_HUECOS_POR_DIA = (_HORA_FIN - _HORA_INICIO) * 60 // _MINUTOS_POR_HUECO
 
 
 def _formato(momento):
