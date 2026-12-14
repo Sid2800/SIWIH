@@ -329,13 +329,16 @@ class DiaDelCalendario:
         return len(self.visitas)
 
 
-def calendario_de(responsable, desde, hasta, solo_pendientes=True):
+def calendario_de(responsable, desde, hasta, solo_pendientes=True, areas=None):
     """Las visitas de una persona entre dos fechas, agrupadas por dia.
 
     Se agrupa aqui y no en la plantilla porque un dia puede llevar quince
     equipos y el template no deberia estar decidiendo donde empieza y acaba
     cada dia. No hay tope de equipos por dia: quien reparte el trabajo sabe
     que quince monitores de la misma sala son una manana.
+
+    `areas` acota por el area del equipo: None no filtra, y una tupla vacia
+    no deja pasar nada (un equipo sin area tampoco pasa).
     """
     visitas = (
         VisitaPreventiva.objects.filter(
@@ -353,6 +356,9 @@ def calendario_de(responsable, desde, hasta, solo_pendientes=True):
         .order_by("fecha_programada", "plan__dispositivo__tipo__nombre")
     )
 
+    if areas is not None:
+        visitas = visitas.filter(plan__dispositivo__area__nombre_unidad__in=areas)
+
     if solo_pendientes:
         visitas = visitas.filter(estado=EstadoVisitaPreventiva.PROGRAMADA)
 
@@ -367,7 +373,7 @@ def calendario_de(responsable, desde, hasta, solo_pendientes=True):
     ]
 
 
-def visitas_atrasadas(responsable=None):
+def visitas_atrasadas(responsable=None, areas=None):
     """Lo que ya paso de fecha y sigue sin hacerse.
 
     Es la consulta que importa de verdad: un calendario sin esta lista deja
@@ -390,5 +396,9 @@ def visitas_atrasadas(responsable=None):
 
     if responsable is not None:
         visitas = visitas.filter(plan__responsable=responsable)
+
+    # Mismo criterio que calendario_de: None no filtra, () no deja pasar nada.
+    if areas is not None:
+        visitas = visitas.filter(plan__dispositivo__area__nombre_unidad__in=areas)
 
     return visitas

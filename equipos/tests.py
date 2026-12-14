@@ -56,6 +56,8 @@ from .models import (
     EquipoEnOrdenTrabajo,
     EstadoOrdenTrabajo,
     EstadoVisitaPreventiva,
+    ClaseMantenimiento,
+    VisitaPreventiva,
     ModeloDispositivo,
     OrdenTrabajoBajaDispositivo,
     OrdenTrabajoMantenimiento,
@@ -2491,3 +2493,250 @@ class AreaDelEquipoTests(TestCase):
     def test_el_formulario_ya_no_pide_el_area(self):
         self.assertNotIn("area_gestora", DispositivoCreateForm().fields)
         self.assertNotIn("area", DispositivoCreateForm().fields)
+
+
+class AislamientoPorAreaTests(TestCase):
+    """Cada area ve y opera lo suyo; el area no concede permisos.
+
+    Los usuarios llevan dos perfiles, como en produccion: EQ (que es lo que
+    abre el modulo) y su area (que dice de quien es el trabajo).
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        from usuario.models import PerfilUnidad
+
+        cls.root = User.objects.create_superuser("zz_aisl_root", password="x")
+
+        def unidad(nombre, corto):
+            return Unidad.objects.get_or_create(
+                nombre_unidad=nombre,
+                defaults={
+                    "nombre_corto_unidad": corto,
+                    "creado_por": cls.root,
+                    "modificado_por": cls.root,
+                },
+            )[0]
+
+        cls.eq = Unidad.objects.filter(nombre_corto_unidad="EQ").first() or unidad(
+            "EQUIPOS", "EQ"
+        )
+        cls.u_soporte = unidad("SOPORTE TECNOLOGICO", "ST")
+        cls.u_bio = unidad("BIOMEDICO", "BIO")
+        cls.u_mant = unidad("MANTENIMIENTO", "MAN")
+
+        def usuario(nombre, rol, area=None):
+            u = User.objects.create_user(nombre, password="x")
+            PerfilUnidad.objects.create(
+                usuario=u, servicio_unidad=cls.eq, rol=rol
+            )
+            if area is not None:
+                PerfilUnidad.objects.create(
+                    usuario=u, servicio_unidad=area, rol=rol
+                )
+            return u
+
+        cls.usuario_soporte = usuario("zz_aisl_soporte", "digitador", cls.u_soporte)
+        cls.usuario_biomedico = usuario("zz_aisl_bio", "digitador", cls.u_bio)
+        cls.usuario_mantenimiento = usuario("zz_aisl_man", "digitador", cls.u_mant)
+        cls.usuario_sin_area = usuario("zz_aisl_sin", "digitador")
+        cls.usuario_admin = usuario("zz_aisl_admin", "admin")
+
+        hoy = timezone.localdate()
+
+        def visita_en(area, creador):
+            dispositivo = _dispositivo_de_prueba(creador)
+            dispositivo.area = area
+            dispositivo.save()
+            plan = crear_plan(
+                dispositivo=dispositivo,
+                responsable=creador,
+                frecuencia_meses=6,
+                fecha_inicio=hoy + datetime.timedelta(days=30),
+                trabaja_fines_de_semana=True,
+                creado_por=creador,
+            )
+            visita = plan.visitas.order_by("fecha_programada").first()
+            # Vencida, para que cuente como atrasada en el panel.
+            VisitaPreventiva.objects.filter(pk=visita.pk).update(
+                fecha_programada=hoy - datetime.timedelta(days=3)
+            )
+            visita.refresh_from_db()
+            return visita
+
+        cls.visita_de_biomedico = visita_en(cls.u_bio, cls.usuario_biomedico)
+        cls.visita_de_soporte = visita_en(cls.u_soporte, cls.usuario_soporte)
+        cls.visita_sin_area = visita_en(None, cls.usuario_sin_area)
+
+    def _estado_de(self, visita):
+        visita.refresh_from_db()
+        return visita.estado, visita.fecha_programada
+
+    def test_no_puede_realizar_la_visita_de_otra_area(self):
+        # Review Focus 5: URL escrita a mano.
+        self.client.force_login(self.usuario_soporte)
+        antes = self._estado_de(self.visita_de_biomedico)
+        respuesta = self.client.post(
+            reverse("realizar_visita_equipos", args=[self.visita_de_biomedico.pk]),
+            {"fecha_realizada": timezone.localdate().isoformat()},
+        )
+        self.assertIn(respuesta.status_code, (302, 403))
+        self.assertEqual(self._estado_de(self.visita_de_biomedico), antes)
+        self.assertEqual(
+            self.visita_de_biomedico.estado, EstadoVisitaPreventiva.PROGRAMADA
+        )
+        self.assertFalse(
+            OrdenTrabajoMantenimiento.objects.filter(
+                equipos__dispositivo=self.visita_de_biomedico.plan.dispositivo
+            ).exists()
+        )
+
+    def test_no_puede_mover_la_visita_de_otra_area(self):
+        self.client.force_login(self.usuario_soporte)
+        antes = self._estado_de(self.visita_de_biomedico)
+        respuesta = self.client.post(
+            reverse("mover_visita_equipos", args=[self.visita_de_biomedico.pk]),
+            data=json.dumps({"fecha": "2027-01-15"}),
+            content_type="application/json",
+        )
+        self.assertEqual(respuesta.status_code, 403)
+        self.assertEqual(self._estado_de(self.visita_de_biomedico), antes)
+
+    def test_no_puede_omitir_la_visita_de_otra_area(self):
+        self.client.force_login(self.usuario_soporte)
+        antes = self._estado_de(self.visita_de_biomedico)
+        respuesta = self.client.post(
+            reverse("omitir_visita_equipos", args=[self.visita_de_biomedico.pk]),
+            data=json.dumps({"motivo": "no se pudo"}),
+            content_type="application/json",
+        )
+        self.assertEqual(respuesta.status_code, 403)
+        self.assertEqual(self._estado_de(self.visita_de_biomedico), antes)
+
+    def test_si_puede_omitir_la_de_su_area(self):
+        self.client.force_login(self.usuario_soporte)
+        respuesta = self.client.post(
+            reverse("omitir_visita_equipos", args=[self.visita_de_soporte.pk]),
+            data=json.dumps({"motivo": "equipo en reparacion"}),
+            content_type="application/json",
+        )
+        self.assertEqual(respuesta.status_code, 200)
+        self.visita_de_soporte.refresh_from_db()
+        self.assertEqual(
+            self.visita_de_soporte.estado, EstadoVisitaPreventiva.OMITIDA
+        )
+
+    def test_la_visita_de_un_equipo_sin_area_no_es_de_nadie(self):
+        # Un equipo sin area no pertenece a ningun grupo: solo quien ve todas
+        # las areas puede tocarlo.
+        self.client.force_login(self.usuario_sin_area)
+        antes = self._estado_de(self.visita_sin_area)
+        respuesta = self.client.post(
+            reverse("mover_visita_equipos", args=[self.visita_sin_area.pk]),
+            data=json.dumps({"fecha": "2027-01-15"}),
+            content_type="application/json",
+        )
+        self.assertEqual(respuesta.status_code, 403)
+        self.assertEqual(self._estado_de(self.visita_sin_area), antes)
+
+        self.client.force_login(self.usuario_admin)
+        respuesta = self.client.post(
+            reverse("omitir_visita_equipos", args=[self.visita_sin_area.pk]),
+            data=json.dumps({"motivo": "admin"}),
+            content_type="application/json",
+        )
+        self.assertEqual(respuesta.status_code, 200)
+
+    def test_el_calendario_de_otro_responsable_exige_ser_admin(self):
+        self.client.force_login(self.usuario_soporte)
+        respuesta = self.client.get(
+            reverse("calendario_mantenimiento_equipos"),
+            {"responsable": self.usuario_biomedico.pk},
+        )
+        self.assertEqual(respuesta.context["responsable_elegido"], self.usuario_soporte)
+
+    def test_el_admin_si_ve_el_de_otro(self):
+        self.client.force_login(self.usuario_admin)
+        respuesta = self.client.get(
+            reverse("calendario_mantenimiento_equipos"),
+            {"responsable": self.usuario_biomedico.pk},
+        )
+        self.assertEqual(respuesta.context["responsable_elegido"], self.usuario_biomedico)
+
+    def test_mantenimiento_si_ve_lo_de_biomedico_por_ser_la_misma_rama(self):
+        self.client.force_login(self.usuario_mantenimiento)
+        respuesta = self.client.get(
+            reverse("calendario_mantenimiento_equipos"),
+            {"responsable": self.usuario_biomedico.pk},
+        )
+        self.assertEqual(respuesta.context["responsable_elegido"], self.usuario_biomedico)
+
+    def test_el_selector_de_responsables_solo_lista_su_grupo(self):
+        self.client.force_login(self.usuario_soporte)
+        respuesta = self.client.get(reverse("calendario_mantenimiento_equipos"))
+        self.assertEqual(
+            [u.pk for u in respuesta.context["responsables"]],
+            [self.usuario_soporte.pk],
+        )
+
+    def test_el_panel_solo_cuenta_lo_de_su_grupo(self):
+        self.client.force_login(self.usuario_soporte)
+        respuesta = self.client.get(reverse("panel_mantenimiento_equipos"))
+        self.assertNotIn(self.visita_de_biomedico, respuesta.context["atrasadas"])
+        self.assertNotIn(self.visita_sin_area, respuesta.context["atrasadas"])
+        self.assertIn(self.visita_de_soporte, respuesta.context["atrasadas"])
+
+    def test_el_panel_del_grupo_ve_a_las_dos_ramas(self):
+        self.client.force_login(self.usuario_mantenimiento)
+        respuesta = self.client.get(reverse("panel_mantenimiento_equipos"))
+        self.assertIn(self.visita_de_biomedico, respuesta.context["atrasadas"])
+        self.assertNotIn(self.visita_de_soporte, respuesta.context["atrasadas"])
+
+    def test_quien_no_tiene_area_ve_el_panel_vacio(self):
+        self.client.force_login(self.usuario_sin_area)
+        respuesta = self.client.get(reverse("panel_mantenimiento_equipos"))
+        self.assertEqual(list(respuesta.context["atrasadas"]), [])
+
+    def test_el_admin_ve_todo_en_el_panel(self):
+        self.client.force_login(self.usuario_admin)
+        respuesta = self.client.get(reverse("panel_mantenimiento_equipos"))
+        atrasadas = list(respuesta.context["atrasadas"])
+        for visita in (
+            self.visita_de_biomedico,
+            self.visita_de_soporte,
+            self.visita_sin_area,
+        ):
+            self.assertIn(visita, atrasadas)
+
+    def test_el_listado_de_ordenes_solo_trae_las_de_su_area(self):
+        def orden_para(visita, creador):
+            orden = OrdenTrabajoMantenimiento.objects.create(
+                tipo=visita.plan.dispositivo.tipo,
+                clase=ClaseMantenimiento.PREVENTIVO,
+                fecha=timezone.localdate(),
+                operario=creador,
+                creado_por=creador,
+            )
+            EquipoEnOrdenTrabajo.objects.create(
+                orden=orden, dispositivo=visita.plan.dispositivo
+            )
+            return orden
+
+        orden_bio = orden_para(self.visita_de_biomedico, self.usuario_biomedico)
+        orden_sop = orden_para(self.visita_de_soporte, self.usuario_soporte)
+
+        self.client.force_login(self.usuario_soporte)
+        respuesta = self.client.get(reverse("listado_ordenes_equipos"))
+        ids = [o.pk for o in respuesta.context["ordenes"]]
+        self.assertIn(orden_sop.pk, ids)
+        self.assertNotIn(orden_bio.pk, ids)
+
+        self.client.force_login(self.usuario_admin)
+        ids = [
+            o.pk
+            for o in self.client.get(reverse("listado_ordenes_equipos")).context[
+                "ordenes"
+            ]
+        ]
+        self.assertIn(orden_bio.pk, ids)
+        self.assertIn(orden_sop.pk, ids)

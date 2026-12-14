@@ -16,6 +16,12 @@ cuentan el rol con su unidad y ser superusuario.
 from core.constants import permisos as constantes
 from usuario.permisos import verificar_permisos_usuario
 
+from .services.area_service import area_de, areas_hermanas
+
+# Quien ve el trabajo de todas las areas. El area no concede permisos: esto
+# no abre el modulo a nadie, solo dice a quien no se le acota la cola.
+ROLES_QUE_VEN_TODAS_LAS_AREAS = ["admin"]
+
 
 def _tiene(user, roles, unidades):
     # verificar_permisos_usuario ya resuelve superusuario y alcance GLOBAL:
@@ -98,3 +104,52 @@ def puede_usar_formularios_equipos(user):
         or puede_administrar_catalogos_equipos(user)
         or puede_gestionar_mantenimiento_equipos(user)
     )
+
+
+def puede_ver_todas_las_areas(user):
+    """Superusuario y rol admin ven y operan el trabajo de cualquier area."""
+    return _tiene(
+        user,
+        ROLES_QUE_VEN_TODAS_LAS_AREAS,
+        constantes.EQUIPOS_MANTENIMIENTO_UNIDADES,
+    )
+
+
+def areas_visibles(user):
+    """Areas cuyo trabajo puede ver el usuario; None si puede ver todas.
+
+    None y () significan cosas opuestas a proposito: None es "sin filtro" y
+    solo lo recibe quien ve todas las areas, mientras que () es "ninguna" y es
+    lo que recibe quien no tiene area, para que vea una cola vacia.
+    """
+    if puede_ver_todas_las_areas(user):
+        return None
+
+    return areas_hermanas(user)
+
+
+def puede_actuar_sobre_visita(user, visita):
+    """Mover, realizar u omitir una visita: solo las de su grupo de areas.
+
+    Una visita cuyo equipo no tiene area no es de nadie, y por eso solo la
+    toca quien ve todas las areas. Si no se tratara asi, el equipo sin area
+    seria el hueco por donde cualquiera opera sobre cualquier cosa.
+    """
+    areas = areas_visibles(user)
+
+    if areas is None:
+        return True
+
+    area = visita.plan.dispositivo.area
+
+    return area is not None and area.nombre_unidad in areas
+
+
+def puede_ver_calendario_de(user, otro):
+    """El calendario de otra persona: de su grupo de areas, o cualquiera si ve todas."""
+    if otro.pk == user.pk or puede_ver_todas_las_areas(user):
+        return True
+
+    area_ajena = area_de(otro)
+
+    return area_ajena is not None and area_ajena in areas_hermanas(user)

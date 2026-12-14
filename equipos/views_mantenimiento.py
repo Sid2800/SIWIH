@@ -18,7 +18,7 @@ from datetime import date, timedelta
 from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -26,6 +26,8 @@ from django.utils import timezone
 from .decorators import (
     exige_mantenimiento_equipos,
     exige_mantenimiento_equipos_json,
+    exige_pertenencia_a_la_visita,
+    exige_pertenencia_a_la_visita_json,
     exige_ver_equipos,
 )
 from .forms import (
@@ -49,7 +51,9 @@ from .models import (
     TipoDispositivo,
     VisitaPreventiva,
 )
+from .permisos import areas_visibles, puede_ver_calendario_de
 from .services import actividades_service
+from .services.area_service import usuarios_en_areas
 from .services.calendario_service import (
     calendario_de,
     crear_plan,
@@ -67,6 +71,22 @@ ORDENES_POR_PAGINA = 20
 # Dias que el panel mira hacia adelante. Dos semanas es lo que se planifica de
 # verdad: mas alla es una lista que nadie usa para decidir la semana.
 DIAS_DE_HORIZONTE_DEL_PANEL = 14
+
+
+def _ordenes_de_las_areas(ordenes, areas, usuario):
+    """Deja las ordenes con algun equipo de las areas, o abiertas por el usuario.
+
+    Se filtra con una subconsulta y no con un join sobre `equipos`: el join
+    se compartiria con el Count de total_equipos y esa cuenta saldria
+    recortada. Una orden recien creada y todavia sin equipos no tiene area;
+    se deja ver a quien la abrio para que no desaparezca antes de llenarla.
+    """
+    de_las_areas = EquipoEnOrdenTrabajo.objects.filter(
+        orden=OuterRef("pk"),
+        dispositivo__area__nombre_unidad__in=areas,
+    )
+
+    return ordenes.filter(Exists(de_las_areas) | Q(creado_por=usuario))
 
 
 def _cuerpo_json(request):
@@ -99,7 +119,9 @@ def panel_mantenimiento(request):
     diez en diez lo esconde.
     """
     hoy = timezone.localdate()
-    atrasadas = visitas_atrasadas()
+    # None es "sin filtro" (quien ve todas las areas); () es una cola vacia.
+    areas = areas_visibles(request.user)
+    atrasadas = visitas_atrasadas(areas=areas)
 
     proximas = (
         VisitaPreventiva.objects.filter(
@@ -124,6 +146,10 @@ def panel_mantenimiento(request):
         .order_by("fecha")
     )
 
+    if areas is not None:
+        proximas = proximas.filter(plan__dispositivo__area__nombre_unidad__in=areas)
+        abiertas = _ordenes_de_las_areas(abiertas, areas, request.user)
+
     # Equipos que deberian tener plan y no lo tienen. Es el agujero que de
     # otro modo no se ve: un aparato con frecuencia declarada pero sin plan no
     # aparece en ningun calendario y nadie lo echa de menos hasta que falla.
@@ -139,6 +165,9 @@ def panel_mantenimiento(request):
         .select_related("tipo", "marca")
         .order_by("tipo__nombre", "id")
     )
+
+    if areas is not None:
+        sin_plan = sin_plan.filter(area__nombre_unidad__in=areas)
 
     return render(
         request,
@@ -201,17 +230,31 @@ def calendario_mantenimiento(request):
     siguiente = _mes_vecino(primero, 1)
     ultimo = siguiente - timedelta(days=1)
 
+    # El selector solo ofrece a quien el usuario puede ver. La lista no es
+    # la barrera, es la comodidad: la eleccion se vuelve a comprobar abajo
+    # porque el parametro llega por URL y se puede escribir a mano.
+    areas = areas_visibles(request.user)
     responsables = list(usuarios_de_mantenimiento())
+    if areas is not None:
+        permitidos = set(usuarios_en_areas(areas))
+        responsables = [
+            u for u in responsables
+            if u.pk in permitidos or u.pk == request.user.pk
+        ]
     elegido = request.user
 
     pedido = (request.GET.get("responsable") or "").strip()
     if pedido.isdigit():
         for usuario in responsables:
-            if usuario.pk == int(pedido):
+            if usuario.pk == int(pedido) and puede_ver_calendario_de(
+                request.user, usuario
+            ):
                 elegido = usuario
                 break
 
-    dias = calendario_de(elegido, primero, ultimo, solo_pendientes=False)
+    dias = calendario_de(
+        elegido, primero, ultimo, solo_pendientes=False, areas=areas
+    )
 
     return render(
         request,
@@ -225,7 +268,7 @@ def calendario_mantenimiento(request):
             "dias": dias,
             "responsable_elegido": elegido,
             "responsables": responsables,
-            "atrasadas": visitas_atrasadas(elegido),
+            "atrasadas": visitas_atrasadas(elegido, areas=areas),
             "total_visitas": sum(dia.total for dia in dias),
         },
     )
@@ -342,6 +385,7 @@ def cambiar_estado_plan(request, plan_id):
 # ---------------------------------------------------------------------------
 
 @exige_mantenimiento_equipos_json
+@exige_pertenencia_a_la_visita_json
 @registrar_errores_vista("Error al mover una visita de mantenimiento")
 def mover_visita_calendario(request, visita_id):
     """Cambia la fecha de una visita y arrastra a las siguientes."""
@@ -393,6 +437,7 @@ def mover_visita_calendario(request, visita_id):
 
 
 @exige_mantenimiento_equipos
+@exige_pertenencia_a_la_visita
 @registrar_errores_vista("Error al registrar una visita realizada")
 def realizar_visita(request, visita_id):
     """Marca la visita como hecha y abre la hoja donde se escribe lo que se hizo.
@@ -487,6 +532,7 @@ def realizar_visita(request, visita_id):
 
 
 @exige_mantenimiento_equipos_json
+@exige_pertenencia_a_la_visita_json
 @registrar_errores_vista("Error al omitir una visita de mantenimiento")
 def omitir_visita_calendario(request, visita_id):
     """Da por no hecha una visita, dejando dicho por que."""
@@ -535,6 +581,10 @@ def listado_ordenes(request):
         )
         .order_by("-fecha", "-id")
     )
+
+    areas = areas_visibles(request.user)
+    if areas is not None:
+        ordenes = _ordenes_de_las_areas(ordenes, areas, request.user)
 
     busqueda = (request.GET.get("q") or "").strip()
     estado = (request.GET.get("estado") or "").strip()

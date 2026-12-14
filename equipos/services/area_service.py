@@ -28,7 +28,13 @@ def area_de(user):
     unidad para que la eleccion no dependa del orden en que los devuelva la
     base. Sin perfil, o con perfiles solo en unidades ajenas, devuelve None:
     quien no tiene area ve una cola vacia, no toda la cola.
+
+    Un usuario anonimo tampoco tiene area: se descarta aqui para que ningun
+    llamador tenga que acordarse, y la regla siga en un solo modulo.
     """
+    if user is None or not user.is_authenticated:
+        return None
+
     nombres = (
         PerfilUnidad.objects.filter(
             usuario=user,
@@ -51,6 +57,18 @@ def unidad_de(user):
     if nombre is None:
         return None
     return Unidad.objects.filter(nombre_unidad=nombre).first()
+
+
+def usuarios_en_areas(areas):
+    """Ids de los usuarios con perfil en alguna de las areas dadas.
+
+    Sirve para acotar el selector de responsables del calendario. Se mira el
+    perfil y no `area_de` usuario por usuario para no hacer una consulta por
+    persona; el filtro real de lo que se ve sigue siendo el area del equipo.
+    """
+    return PerfilUnidad.objects.filter(
+        servicio_unidad__nombre_unidad__in=areas
+    ).values_list("usuario_id", flat=True)
 
 
 def grupo_de(area):

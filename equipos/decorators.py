@@ -10,9 +10,12 @@ from functools import wraps
 from django.http import JsonResponse
 from django.shortcuts import redirect
 
+from .models import VisitaPreventiva
+
 from .permisos import (
     puede_administrar_catalogos_equipos,
     puede_gestionar_mantenimiento_equipos,
+    puede_actuar_sobre_visita,
     puede_dar_baja_equipos,
     puede_editar_equipos,
     puede_usar_formularios_equipos,
@@ -48,6 +51,41 @@ def _exigir(comprueba, como_json=False):
     return decorador
 
 
+def _exigir_pertenencia_a_la_visita(como_json=False):
+    """Como _exigir, pero la pregunta es sobre la visita de la URL.
+
+    Tener permiso de mantenimiento no basta para actuar sobre cualquier
+    visita: tiene que ser de su grupo de areas. Si la visita no existe se
+    deja pasar para que la vista responda su 404 de siempre.
+    """
+
+    def decorador(vista):
+        @wraps(vista)
+        def envoltura(request, *args, **kwargs):
+            visita = (
+                VisitaPreventiva.objects.select_related(
+                    "plan__dispositivo__area"
+                )
+                .filter(pk=kwargs.get("visita_id"))
+                .first()
+            )
+
+            if visita is None or puede_actuar_sobre_visita(request.user, visita):
+                return vista(request, *args, **kwargs)
+
+            if como_json:
+                return JsonResponse(
+                    {"error": "Esa visita es de otra área."},
+                    status=403,
+                )
+
+            return redirect("acceso_denegado")
+
+        return envoltura
+
+    return decorador
+
+
 exige_ver_equipos = _exigir(puede_visualizar_equipos)
 exige_editar_equipos = _exigir(puede_editar_equipos)
 exige_catalogo_equipos = _exigir(puede_administrar_catalogos_equipos)
@@ -70,3 +108,8 @@ exige_formularios_equipos_json = _exigir(puede_usar_formularios_equipos, como_js
 exige_catalogo_equipos_json = _exigir(
     puede_administrar_catalogos_equipos, como_json=True
 )
+
+# Se aplican debajo del de mantenimiento: primero se pregunta si puede entrar
+# y despues si la visita es suya.
+exige_pertenencia_a_la_visita = _exigir_pertenencia_a_la_visita()
+exige_pertenencia_a_la_visita_json = _exigir_pertenencia_a_la_visita(como_json=True)
