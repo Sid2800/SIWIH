@@ -11,12 +11,21 @@ unidad con ese nombre el area queda en nulo y la migracion lo imprime, porque
 inventar una unidad aqui ensuciaria un modelo compartido por todo el sistema.
 
 Es reversible: al volver atras se recrean las gestoras a partir del nombre de
-la unidad, y los equipos sin area vuelven con INDEFINIDO, que es lo que la
+la unidad (deshaciendo la correspondencia de GESTORA_A_UNIDAD), y los equipos sin area vuelven con INDEFINIDO, que es lo que la
 columna obligatoria exigia antes.
 """
 
 import django.db.models.deletion
 from django.db import migrations, models
+
+
+# El catalogo de gestoras y las unidades las nombraron personas distintas en
+# momentos distintos, y no siempre coinciden letra por letra. Aqui van los pares
+# que se sabe que son la misma area, para que el enlace no los deje en nulo en
+# silencio. ANALOGICA e INFORMATICA no tienen unidad equivalente y deben quedar
+# sin area; el aviso de abajo las reporta.
+GESTORA_A_UNIDAD = {"BIOMEDICA": "BIOMEDICO"}
+UNIDAD_A_GESTORA = {v: k for k, v in GESTORA_A_UNIDAD.items()}
 
 
 def enlazar_area_por_nombre(apps, schema_editor):
@@ -26,7 +35,9 @@ def enlazar_area_por_nombre(apps, schema_editor):
     sin_unidad = []
     for dispositivo in Dispositivo.objects.select_related("area_gestora"):
         nombre = dispositivo.area_gestora.nombre
-        unidad = Unidad.objects.filter(nombre_unidad=nombre).first()
+        unidad = Unidad.objects.filter(
+            nombre_unidad=GESTORA_A_UNIDAD.get(nombre, nombre)
+        ).first()
         if unidad is None:
             # El codigo es una propiedad del modelo real, no del historico.
             sin_unidad.append((f"DISP-{dispositivo.pk:05d}", nombre))
@@ -51,8 +62,9 @@ def devolver_gestora_por_nombre(apps, schema_editor):
     )
     for dispositivo in Dispositivo.objects.select_related("area"):
         if dispositivo.area_id:
+            nombre = dispositivo.area.nombre_unidad
             gestora, _ = AreaGestora.objects.get_or_create(
-                nombre=dispositivo.area.nombre_unidad
+                nombre=UNIDAD_A_GESTORA.get(nombre, nombre)
             )
         else:
             gestora = indefinida
