@@ -41,9 +41,13 @@ def _formato(momento):
     return momento.strftime("%Y-%m-%dT%H:%M:%S")
 
 
+def _nombre_equipo(dispositivo):
+    return f"{dispositivo.tipo.nombre} {dispositivo.codigo}"
+
+
 def _entrada(visita, hueco):
     dispositivo = visita.plan.dispositivo
-    equipo = f"{dispositivo.tipo.nombre} {dispositivo.codigo}"
+    equipo = _nombre_equipo(dispositivo)
     arrastrada = visita.esta_atrasada
 
     inicio = datetime.combine(visita.fecha_programada, _PRIMER_HUECO) + timedelta(
@@ -86,39 +90,48 @@ def _entrada(visita, hueco):
         "textColor": COLOR_TEXTO,
         "icon": icono,
         "iconColor": COLOR_TEXTO if icono else None,
-        "data": {
-            "visita": visita.pk,
-            # Sin escapar: lo usa el JavaScript con textContent, que no
-            # interpreta HTML. Escapado se veria &amp; en pantalla.
-            "equipo": equipo,
-            "dispositivo": dispositivo.pk,
-            "estado": visita.estado,
-            "pendiente": visita.esta_pendiente,
-            "fecha_programada": visita.fecha_programada.isoformat(),
-            "fecha_original": (
-                visita.fecha_original.isoformat() if visita.fecha_original else None
-            ),
-            "dias_arrastrada": visita.dias_arrastrada,
-            "url_realizar": (
-                reverse("realizar_visita_equipos", args=[visita.pk])
-                if visita.esta_pendiente
-                else None
-            ),
-            "url_equipo": reverse("detalle_dispositivo_equipos", args=[dispositivo.pk]),
-        },
+        "data": _datos(visita, equipo),
+    }
+
+
+def _datos(visita, equipo):
+    """Lo que la lista de pendientes necesita, haya o no hueco en la rejilla."""
+    dispositivo = visita.plan.dispositivo
+    return {
+        "visita": visita.pk,
+        # Sin escapar: lo usa el JavaScript con textContent, que no
+        # interpreta HTML. Escapado se veria &amp; en pantalla.
+        "equipo": equipo,
+        "dispositivo": dispositivo.pk,
+        "estado": visita.estado,
+        "pendiente": visita.esta_pendiente,
+        "fecha_programada": visita.fecha_programada.isoformat(),
+        "fecha_original": (
+            visita.fecha_original.isoformat() if visita.fecha_original else None
+        ),
+        "dias_arrastrada": visita.dias_arrastrada,
+        "url_realizar": (
+            reverse("realizar_visita_equipos", args=[visita.pk])
+            if visita.esta_pendiente
+            else None
+        ),
+        "url_equipo": reverse("detalle_dispositivo_equipos", args=[dispositivo.pk]),
     }
 
 
 def entradas_del_calendario(responsable, desde, hasta, areas=None):
     """Devuelve (entradas, sin_lugar) de una persona entre dos fechas.
 
+    `sin_lugar` es la lista de `data` de las visitas pendientes que no caben
+    en la rejilla.
+
     `areas` se pasa tal cual a calendario_de, que ya decide el aislamiento:
-    None no filtra y una tupla vacia no deja pasar nada. `sin_lugar` cuenta las
-    visitas que no caben en los huecos de un dia; se informa en vez de callar
-    porque una visita escondida es trabajo que nadie ve.
+    None no filtra y una tupla vacia no deja pasar nada. Esas visitas no
+    son entradas, pero se devuelven para que la lista de pendientes las muestre:
+    una visita escondida es trabajo que nadie ve.
     """
     entradas = []
-    sin_lugar = 0
+    sin_lugar = []
 
     for dia in calendario_de(
         responsable, desde, hasta, solo_pendientes=False, areas=areas
@@ -132,7 +145,11 @@ def entradas_del_calendario(responsable, desde, hasta, areas=None):
 
         for hueco, visita in enumerate(ordenadas):
             if hueco >= _HUECOS_POR_DIA:
-                sin_lugar += 1
+                # Las ya realizadas u omitidas no hay que accionarlas.
+                if visita.esta_pendiente:
+                    sin_lugar.append(
+                        _datos(visita, _nombre_equipo(visita.plan.dispositivo))
+                    )
                 continue
             entradas.append(_entrada(visita, hueco))
 

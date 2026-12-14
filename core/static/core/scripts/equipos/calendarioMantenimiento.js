@@ -185,14 +185,16 @@
         return item;
     }
 
-    function pintarLista(entradas) {
+    function pintarLista(entradas, sinLugar) {
         if (!lista) {
             return;
         }
 
         lista.replaceChildren();
 
+        // Las que no caben en la rejilla igual se pueden accionar desde aqui.
         entradas
+            .concat((sinLugar || []).map(function (datos) { return { data: datos }; }))
             .filter(function (entrada) { return entrada.data.pendiente; })
             .forEach(function (entrada) { lista.appendChild(fila(entrada)); });
 
@@ -231,14 +233,15 @@
 
             calendario.cambiarEntries(datos.entries);
             calendario.actualizar();
-            pintarLista(datos.entries);
+            pintarLista(datos.entries, datos.sin_lugar);
 
             avisar(
-                datos.sin_lugar
-                    ? datos.sin_lugar + ' visita' + (datos.sin_lugar === 1 ? '' : 's') +
-                      ' no caben en el calendario ese día; revise la lista.'
+                datos.total_sin_lugar
+                    ? datos.total_sin_lugar + ' visita' +
+                      (datos.total_sin_lugar === 1 ? '' : 's') +
+                      ' no caben en el calendario ese día; están en la lista de pendientes.'
                     : '',
-                Boolean(datos.sin_lugar)
+                Boolean(datos.total_sin_lugar)
             );
         } catch (error) {
             avisar(error.message, true);

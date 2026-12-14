@@ -3406,3 +3406,35 @@ class CalendarioEntriesTests(TestCase):
         for campo in ("title", "subtitle", "description"):
             self.assertNotIn("<img", entry[campo])
             self.assertNotIn('"><', entry[campo])
+
+    def test_las_visitas_sin_hueco_llegan_para_la_lista_de_pendientes(self):
+        # Pasado el tope de huecos de un dia, la visita no es una entrada de
+        # la rejilla, pero la lista de pendientes tiene que poder mostrarla.
+        from .services.calendario_entries_service import _HUECOS_POR_DIA
+
+        dia = self.hoy + datetime.timedelta(days=3)
+        total = _HUECOS_POR_DIA + 2
+        visitas = [
+            self._visita(self.usuario_biomedico, self.u_bio, dia)
+            for _ in range(total)
+        ]
+
+        self.client.force_login(self.usuario_biomedico)
+        datos = self.client.get(
+            reverse("calendario_entries_equipos"),
+            {"desde": dia.isoformat(), "hasta": dia.isoformat()},
+        ).json()
+
+        self.assertEqual(len(datos["entries"]), _HUECOS_POR_DIA)
+        self.assertEqual(datos["total_sin_lugar"], 2)
+        self.assertEqual(len(datos["sin_lugar"]), 2)
+
+        # Entre rejilla y lista no se pierde ninguna.
+        vistas = {e["id"] for e in datos["entries"]} | {
+            d["visita"] for d in datos["sin_lugar"]
+        }
+        self.assertEqual(vistas, {v.pk for v in visitas})
+
+        extra = datos["sin_lugar"][0]
+        self.assertTrue(extra["pendiente"])
+        self.assertIn("/", extra["url_realizar"])

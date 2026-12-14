@@ -319,7 +319,11 @@ def calendario_entries(request):
 
     entradas, sin_lugar = entradas_del_calendario(elegido, desde, hasta, areas=areas)
 
-    return JsonResponse({"entries": entradas, "sin_lugar": sin_lugar})
+    # sin_lugar: pendientes que no caben en la rejilla; van aparte para que la
+    # lista de pendientes las muestre aunque el calendario no las pinte.
+    return JsonResponse(
+        {"entries": entradas, "sin_lugar": sin_lugar, "total_sin_lugar": len(sin_lugar)}
+    )
 
 
 # ---------------------------------------------------------------------------
