@@ -456,3 +456,29 @@ def visitas_atrasadas(responsable=None, areas=None):
         visitas = visitas.filter(plan__dispositivo__area__nombre_unidad__in=areas)
 
     return visitas
+
+
+def alertas_del_dia(usuario, areas, hoy=None):
+    """Lo que le toca a una persona hoy, separando lo normal de lo arrastrado.
+
+    Devuelve (hoy, arrastradas). Como el arrastre deja toda visita pendiente
+    fechada hoy o despues, mirar solo fecha_programada pondria un preventivo
+    de hace tres semanas junto al que se programo para esta manana. Lo que los
+    separa es dias_arrastrada: una visita arrastrada sigue siendo atraso aunque
+    hoy sea su fecha, y la alerta no debe borrar ese registro.
+
+    `areas` se interpreta igual que en calendario_de: None no filtra y () no
+    deja pasar nada, de modo que quien no tiene area recibe listas vacias.
+    """
+    hoy = hoy or timezone.localdate()
+
+    del_dia = calendario_de(usuario, hoy, hoy, areas=areas)
+    visitas = [visita for dia in del_dia for visita in dia.visitas]
+
+    return (
+        [v for v in visitas if v.dias_arrastrada == 0],
+        sorted(
+            (v for v in visitas if v.dias_arrastrada > 0),
+            key=lambda v: (v.fecha_original, v.pk),
+        ),
+    )

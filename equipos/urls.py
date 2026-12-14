@@ -1,5 +1,6 @@
 from django.urls import path
 from . import views
+from . import views_alertas
 
 # Este archivo conecta rutas internas del modulo con funciones de views.py.
 # SIWI/urls.py incluye este archivo bajo el prefijo principal /equipos/.
@@ -240,6 +241,11 @@ urlpatterns = [
     # pagina: la hoja de trabajo se llena de pie junto al aparato y una
     # recarga por linea perderia lo escrito arriba.
     # -----------------------------------------------------------------------
+    path(
+        'alertas/mantenimiento/',
+        views_alertas.alertas_mantenimiento,
+        name='alertas_mantenimiento_equipos'
+    ),
     path(
         'mantenimiento/',
         views.panel_mantenimiento,

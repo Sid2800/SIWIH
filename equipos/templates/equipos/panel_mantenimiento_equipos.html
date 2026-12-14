@@ -241,3 +241,7 @@
     </section>
 </div>
 {% endblock content %}
+{% block extra_js %}
+<div data-alertas-url="{% url 'alertas_mantenimiento_equipos' %}" hidden></div>
+<script src="{% static 'core/scripts/equipos/alertasMantenimiento.js' %}"></script>
+{% endblock extra_js %}

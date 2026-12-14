@@ -3075,3 +3075,131 @@ class ArrastreDeVisitasTests(TestCase):
                 reverse("detalle_dispositivo_equipos", args=[self.dispositivo.pk])
             )
         self.assertContains(respuesta, "venía del 01/12/2026")
+
+
+class AlertaDelDiaTests(TestCase):
+    """El tecnico es avisado de lo suyo al abrir el modulo, sin buscarlo."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from usuario.models import PerfilUnidad
+
+        cls.root = User.objects.create_superuser("zz_alerta_root", password="x")
+
+        def unidad(nombre, corto):
+            return Unidad.objects.get_or_create(
+                nombre_unidad=nombre,
+                defaults={
+                    "nombre_corto_unidad": corto,
+                    "creado_por": cls.root,
+                    "modificado_por": cls.root,
+                },
+            )[0]
+
+        cls.eq = Unidad.objects.filter(nombre_corto_unidad="EQ").first() or unidad(
+            "EQUIPOS", "EQ"
+        )
+        cls.u_soporte = unidad("SOPORTE TECNOLOGICO", "ST")
+        cls.u_bio = unidad("BIOMEDICO", "BIO")
+
+        def usuario(nombre, area=None):
+            u = User.objects.create_user(nombre, password="x")
+            PerfilUnidad.objects.create(
+                usuario=u, servicio_unidad=cls.eq, rol="digitador"
+            )
+            if area is not None:
+                PerfilUnidad.objects.create(
+                    usuario=u, servicio_unidad=area, rol="digitador"
+                )
+            return u
+
+        cls.usuario_biomedico = usuario("zz_alerta_bio", cls.u_bio)
+        cls.usuario_soporte = usuario("zz_alerta_sop", cls.u_soporte)
+        cls.usuario_sin_area = usuario("zz_alerta_sin")
+
+        cls.hoy = timezone.localdate()
+
+        # Una sola visita de biomedico, programada para hoy. Las demas pruebas
+        # parten de aqui y la modifican.
+        dispositivo = _dispositivo_de_prueba(cls.usuario_biomedico)
+        dispositivo.area = cls.u_bio
+        dispositivo.save()
+        plan = PlanMantenimiento.objects.create(
+            dispositivo=dispositivo,
+            responsable=cls.usuario_biomedico,
+            frecuencia_meses=6,
+            fecha_inicio=cls.hoy,
+            trabaja_fines_de_semana=True,
+            creado_por=cls.usuario_biomedico,
+        )
+        cls.visita = VisitaPreventiva.objects.create(
+            plan=plan, fecha_programada=cls.hoy
+        )
+
+    def _alertas(self, usuario):
+        self.client.force_login(usuario)
+        return self.client.get(reverse("alertas_mantenimiento_equipos")).json()
+
+    def test_devuelve_lo_que_me_toca_hoy(self):
+        datos = self._alertas(self.usuario_biomedico)
+        self.assertEqual(datos["total"], 1)
+        self.assertEqual(len(datos["hoy"]), 1)
+        self.assertEqual(datos["arrastradas"], [])
+
+    def test_no_devuelve_lo_de_otra_area(self):
+        datos = self._alertas(self.usuario_soporte)
+        self.assertEqual(datos["total"], 0)
+
+    def test_no_devuelve_lo_del_area_si_el_responsable_es_otro(self):
+        # Mismo area, otro responsable: la alerta es de quien pregunta.
+        otro = User.objects.create_user("zz_alerta_otro", password="x")
+        from usuario.models import PerfilUnidad
+
+        PerfilUnidad.objects.create(
+            usuario=otro, servicio_unidad=self.eq, rol="digitador"
+        )
+        PerfilUnidad.objects.create(
+            usuario=otro, servicio_unidad=self.u_bio, rol="digitador"
+        )
+        self.assertEqual(self._alertas(otro)["total"], 0)
+
+    def test_responsable_fuera_de_su_area_no_recibe_el_equipo_ajeno(self):
+        # El soporte figura como responsable de un equipo de biomedico (dato
+        # mal cargado): el area manda y no lo ve.
+        PlanMantenimiento.objects.filter(pk=self.visita.plan_id).update(
+            responsable=self.usuario_soporte
+        )
+        self.assertEqual(self._alertas(self.usuario_soporte)["total"], 0)
+
+    def test_usuario_sin_area_recibe_una_lista_vacia_no_un_error(self):
+        self.client.force_login(self.usuario_sin_area)
+        respuesta = self.client.get(reverse("alertas_mantenimiento_equipos"))
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(
+            respuesta.json(), {"hoy": [], "arrastradas": [], "total": 0}
+        )
+
+    def test_una_visita_arrastrada_no_se_cuenta_como_trabajo_de_hoy(self):
+        VisitaPreventiva.objects.filter(pk=self.visita.pk).update(
+            fecha_programada=self.hoy - datetime.timedelta(days=3)
+        )
+        datos = self._alertas(self.usuario_biomedico)
+        self.assertEqual(datos["hoy"], [])
+        self.assertEqual(len(datos["arrastradas"]), 1)
+        arrastrada = datos["arrastradas"][0]
+        self.assertEqual(arrastrada["dias_arrastrada"], 3)
+        self.assertEqual(
+            arrastrada["fecha_original"],
+            (self.hoy - datetime.timedelta(days=3)).isoformat(),
+        )
+        self.assertEqual(datos["total"], 1)
+
+    def test_lo_realizado_no_avisa(self):
+        VisitaPreventiva.objects.filter(pk=self.visita.pk).update(
+            estado=EstadoVisitaPreventiva.REALIZADA
+        )
+        self.assertEqual(self._alertas(self.usuario_biomedico)["total"], 0)
+
+    def test_anonimo_recibe_403_o_redirect(self):
+        respuesta = self.client.get(reverse("alertas_mantenimiento_equipos"))
+        self.assertIn(respuesta.status_code, (302, 403))
