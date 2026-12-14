@@ -11,6 +11,8 @@ from expediente.models import ExpedienteUbicacion
 from rrhh.models import Empleado
 from usuario.models import PerfilUnidad
 
+from .services.area_service import areas_hermanas, usuarios_en_areas
+
 from .models import (
     ActividadEnOrdenTrabajo,
     BajaDispositivo,
@@ -725,6 +727,9 @@ class DispositivoCreateForm(forms.ModelForm):
         # En edicion la vista envia asignacion_actual para precargar ubicacion
         # y responsable. En registro ese valor llega vacio.
         self.asignacion_actual = kwargs.pop("asignacion_actual", None)
+        # Quien registra: de el sale el area del equipo y, por tanto, quienes
+        # pueden ser responsables del plan.
+        self.usuario = kwargs.pop("usuario", None)
         formulario_vinculado = (
             (args and args[0] is not None)
             or kwargs.get("data") is not None
@@ -753,7 +758,17 @@ class DispositivoCreateForm(forms.ModelForm):
             del self.fields["fecha_primera_visita"]
             del self.fields["responsable_plan"]
         else:
-            self.fields["responsable_plan"].queryset = usuarios_de_mantenimiento()
+            responsables = usuarios_de_mantenimiento()
+            areas = areas_hermanas(self.usuario) if self.usuario else ()
+            if areas:
+                # El calendario filtra por responsable Y por area del equipo:
+                # un responsable de otro grupo dejaria la visita en el
+                # calendario de nadie. Misma primitiva que el selector del
+                # calendario para que no se separen.
+                responsables = responsables.filter(
+                    pk__in=usuarios_en_areas(areas)
+                )
+            self.fields["responsable_plan"].queryset = responsables
             self.fields["responsable_plan"].label_from_instance = _nombre_de_usuario
             self.fields["responsable_plan"].empty_label = "Seleccione el responsable"
 

@@ -110,6 +110,7 @@ def registrar_dispositivo(request):
     form = DispositivoCreateForm(
         request.POST or None,
         request.FILES or None,
+        usuario=request.user,
     )
 
     if (

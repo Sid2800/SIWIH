@@ -3785,3 +3785,41 @@ class PlanEnElAltaTests(TestCase):
         self.assertNotIn("fecha_primera_visita", formulario.fields)
         self.assertNotIn("responsable_plan", formulario.fields)
 
+    def _usuario_en(self, nombre, unidad, corto):
+        from usuario.models import PerfilUnidad
+
+        unidad = Unidad.objects.get_or_create(
+            nombre_unidad=unidad,
+            defaults={
+                "nombre_corto_unidad": corto,
+                "creado_por": self.admin,
+                "modificado_por": self.admin,
+            },
+        )[0]
+        usuario = User.objects.create_superuser(nombre, password="x")
+        PerfilUnidad.objects.create(
+            usuario=usuario, servicio_unidad=unidad, rol="digitador"
+        )
+        return usuario
+
+    def test_el_responsable_del_plan_no_puede_ser_de_otro_grupo(self):
+        # El calendario exige responsable Y area: alguien de otro grupo
+        # dejaria la visita en el calendario de nadie.
+        ajeno = self._usuario_en("zz_alta_soporte", "SOPORTE TECNOLOGICO", "ST")
+        formulario = DispositivoCreateForm(usuario=self.registrante)
+        queryset = formulario.fields["responsable_plan"].queryset
+        self.assertNotIn(ajeno, queryset)
+        self.assertIn(self.registrante, queryset)
+
+        datos = self._datos(frecuencia=6, primera_visita=datetime.date(2027, 1, 15))
+        datos["responsable_plan"] = ajeno.pk
+        formulario = DispositivoCreateForm(data=datos, usuario=self.registrante)
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("responsable_plan", formulario.errors)
+
+    def test_el_responsable_del_plan_puede_ser_de_un_area_hermana(self):
+        # BIOMEDICO y MANTENIMIENTO comparten cola.
+        hermano = self._usuario_en("zz_alta_mant", "MANTENIMIENTO", "MAN")
+        formulario = DispositivoCreateForm(usuario=self.registrante)
+        self.assertIn(hermano, formulario.fields["responsable_plan"].queryset)
+
