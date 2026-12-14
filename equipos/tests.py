@@ -30,6 +30,7 @@ from .services.calendario_service import (
     regenerar_visitas,
     registrar_realizacion,
 )
+from .services.area_service import area_de, areas_hermanas, grupo_de
 from .services.garantia_service import calcular_estado_garantia
 from .forms import (
     ColoresOrdenadosField,
@@ -2350,3 +2351,58 @@ class PermisosDeMantenimientoTests(TestCase):
         )
 
         self.assertEqual(respuesta.status_code, 405)
+
+
+class AreaDelUsuarioTests(TestCase):
+    """El area sale del perfil de unidad; nunca concede permisos."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from usuario.models import PerfilUnidad
+
+        admin = User.objects.create_user("area_admin", password="x")
+
+        def unidad(nombre):
+            return Unidad.objects.get_or_create(
+                nombre_unidad=nombre,
+                defaults={"creado_por": admin, "modificado_por": admin},
+            )[0]
+
+        def usuario(nombre, *unidades):
+            u = User.objects.create_user(nombre, password="x")
+            for un in unidades:
+                PerfilUnidad.objects.create(
+                    usuario=u, servicio_unidad=unidad(un), rol="digitador"
+                )
+            return u
+
+        cls.usuario_biomedico = usuario("area_bio", "BIOMEDICO")
+        cls.usuario_sin_perfil = usuario("area_nada")
+        cls.usuario_de_admision = usuario("area_adm", "ADMISION")
+        # Se crea primero la ajena y luego la de mantenimiento: el resultado
+        # no puede depender del orden de insercion.
+        cls.usuario_con_dos_perfiles = usuario(
+            "area_dos", "SOPORTE TECNOLOGICO", "BIOMEDICO"
+        )
+
+    def test_usuario_de_biomedico_tiene_su_area(self):
+        self.assertEqual(area_de(self.usuario_biomedico), "BIOMEDICO")
+
+    def test_biomedico_y_mantenimiento_comparten_grupo(self):
+        self.assertEqual(grupo_de("BIOMEDICO"), grupo_de("MANTENIMIENTO"))
+
+    def test_soporte_tecnologico_lleva_grupo_propio(self):
+        self.assertNotEqual(grupo_de("SOPORTE TECNOLOGICO"), grupo_de("BIOMEDICO"))
+
+    def test_usuario_sin_perfil_no_tiene_area(self):
+        # Review Focus 1: no revienta y no ve todo.
+        self.assertIsNone(area_de(self.usuario_sin_perfil))
+        self.assertEqual(areas_hermanas(self.usuario_sin_perfil), ())
+
+    def test_usuario_de_unidad_ajena_no_tiene_area(self):
+        # Review Focus 1: ADMISION no es area de mantenimiento.
+        self.assertIsNone(area_de(self.usuario_de_admision))
+
+    def test_con_varios_perfiles_gana_el_de_mantenimiento(self):
+        # Review Focus 2: determinista, no el primero que devuelva la base.
+        self.assertEqual(area_de(self.usuario_con_dos_perfiles), "BIOMEDICO")
