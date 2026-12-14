@@ -43,6 +43,7 @@ from .services.garantia_service import calcular_estado_garantia
 from .forms import (
     ColoresOrdenadosField,
     DispositivoCreateForm,
+    EquipoEnOrdenForm,
     MarcaEnTipoForm,
     TipoCatalogoForm,
 )
@@ -1658,9 +1659,7 @@ class CatalogoDeActividadesTests(TestCase):
 
     def test_la_misma_linea_escrita_distinto_es_una_sola(self):
         """Sin esto el catalogo se llena de variantes y la sugerencia no sirve."""
-        primera = actividades_service.registrar_actividad(
-                "Limpieza general"
-            )
+        primera = actividades_service.registrar_actividad("Limpieza general")
         segunda = actividades_service.registrar_actividad("limpieza general.")
         tercera = actividades_service.registrar_actividad("  LIMPIEZA GENERAL  ")
 
@@ -1850,9 +1849,7 @@ class OrdenDeTrabajoTests(TestCase):
 
     def test_el_motor_rechaza_la_misma_actividad_dos_veces(self):
         orden = self._orden()
-        actividad = actividades_service.registrar_actividad(
-                "Limpieza general"
-            )
+        actividad = actividades_service.registrar_actividad("Limpieza general")
         ActividadEnOrdenTrabajo.objects.create(
             orden=orden, actividad=actividad, registrado_por=self.usuario
         )
@@ -2817,6 +2814,82 @@ class AislamientoPorAreaTests(TestCase):
         self.assertEqual(respuesta.status_code, 403)
         self.assertTrue(EquipoEnOrdenTrabajo.objects.filter(pk=fila.pk).exists())
 
+    def test_no_puede_poner_en_su_hoja_el_equipo_de_otra_area(self):
+        # Poner el equipo en la hoja es actuar sobre el: arrastraria la orden
+        # al listado del otro grupo y escribiria un registro en su equipo.
+        propio = self.visita_de_soporte.plan.dispositivo
+        ajeno = self.visita_de_biomedico.plan.dispositivo
+        orden = OrdenTrabajoMantenimiento.objects.create(
+            tipo=propio.tipo,
+            clase=ClaseMantenimiento.PREVENTIVO,
+            fecha=timezone.localdate(),
+            operario=self.usuario_soporte,
+            creado_por=self.usuario_soporte,
+        )
+        # Mismo tipo que la orden, para que solo el area lo distinga.
+        mismo_tipo_otra_area = Dispositivo.objects.create(
+            tipo=propio.tipo,
+            marca=propio.marca,
+            modelo=propio.modelo,
+            modalidad_procedencia=propio.modalidad_procedencia,
+            procedencia=propio.procedencia,
+            area=self.u_bio,
+            creado_por=self.usuario_soporte,
+            modificado_por=self.usuario_soporte,
+        )
+        self.assertNotEqual(ajeno.pk, mismo_tipo_otra_area.pk)
+
+        formulario = EquipoEnOrdenForm(
+            {"dispositivo": mismo_tipo_otra_area.pk},
+            orden=orden,
+            usuario=self.usuario_soporte,
+        )
+        self.assertNotIn(
+            mismo_tipo_otra_area, formulario.fields["dispositivo"].queryset
+        )
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("dispositivo", formulario.errors)
+
+        self.client.force_login(self.usuario_soporte)
+        respuesta = self.client.post(
+            reverse("agregar_equipo_orden_equipos", args=[orden.pk]),
+            {"dispositivo": mismo_tipo_otra_area.pk},
+        )
+        self.assertEqual(respuesta.status_code, 400)
+        self.assertEqual(orden.equipos.count(), 0)
+
+        # El propio si se acepta.
+        respuesta = self.client.post(
+            reverse("agregar_equipo_orden_equipos", args=[orden.pk]),
+            {"dispositivo": propio.pk},
+        )
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(orden.equipos.count(), 1)
+
+    def test_la_ficha_ofrece_programar_solo_a_quien_puede(self):
+        from unittest import mock
+
+        ajeno = self.visita_de_biomedico.plan.dispositivo
+        propio = self.visita_de_soporte.plan.dispositivo
+        enlace = reverse("programar_mantenimiento_equipos", args=[ajeno.pk])
+        enlace_propio = reverse("programar_mantenimiento_equipos", args=[propio.pk])
+        self.client.force_login(self.usuario_soporte)
+
+        with mock.patch(
+            "equipos.views_inventario.MediaService.obtener_imagenes_dispositivo",
+            return_value=([], None),
+        ):
+            respuesta = self.client.get(
+                reverse("detalle_dispositivo_equipos", args=[ajeno.pk])
+            )
+            self.assertEqual(respuesta.status_code, 200)
+            self.assertNotContains(respuesta, enlace)
+
+            respuesta = self.client.get(
+                reverse("detalle_dispositivo_equipos", args=[propio.pk])
+            )
+            self.assertContains(respuesta, enlace_propio)
+
     def test_no_agrega_ni_quita_actividades_de_la_orden_de_otra_area(self):
         orden = self._orden(self.usuario_biomedico, self.visita_de_biomedico)
         linea = self._linea(orden)
@@ -3060,6 +3133,58 @@ class ArrastreDeVisitasTests(TestCase):
         )
         self.assertEqual(list(visitas_atrasadas()), [arrastrada])
         self.assertNotIn(al_dia, visitas_atrasadas())
+
+    def test_reprogramada_a_futuro_deja_de_estar_atrasada_pero_conserva_el_rastro(self):
+        # Una arrastrada que alguien movio a mano al mes siguiente no es un
+        # atraso de hoy: ni cuenta dias de mas ni sale en la lista de atrasadas.
+        hoy = timezone.localdate()
+        visita = self._visita(fecha=hoy - datetime.timedelta(days=10))
+        arrastrar_pendientes(hoy=hoy)
+        visita.refresh_from_db()
+        self.assertTrue(visita.esta_atrasada)
+        self.assertIn(visita, visitas_atrasadas())
+
+        mover_visita(visita, hoy + datetime.timedelta(days=40))
+        visita.refresh_from_db()
+
+        self.assertEqual(
+            visita.fecha_original, hoy - datetime.timedelta(days=10)
+        )
+        # Tope en hoy: no cuenta los 40 dias que faltan.
+        self.assertEqual(visita.dias_arrastrada, 10)
+        self.assertFalse(visita.esta_atrasada)
+        self.assertNotIn(visita, visitas_atrasadas())
+
+    def test_un_plan_desactivado_no_se_arrastra(self):
+        visita = self._visita(fecha=datetime.date(2026, 12, 1))
+        PlanMantenimiento.objects.filter(pk=visita.plan_id).update(activo=False)
+
+        movidas = arrastrar_pendientes(hoy=datetime.date(2026, 12, 10))
+        visita.refresh_from_db()
+
+        self.assertEqual(movidas, 0)
+        self.assertEqual(visita.fecha_programada, datetime.date(2026, 12, 1))
+        self.assertIsNone(visita.fecha_original)
+
+    def test_una_visita_que_no_valida_no_detiene_el_arrastre_de_las_demas(self):
+        # Una fila rota por un motivo ajeno no puede tumbar el panel de todos:
+        # el arrastre no pasa por clean().
+        rota = self._visita(fecha=datetime.date(2026, 12, 1))
+        VisitaPreventiva.objects.filter(pk=rota.pk).update(
+            fecha_realizada=datetime.date(2026, 12, 1)
+        )
+        sana = VisitaPreventiva.objects.create(
+            plan=rota.plan, fecha_programada=datetime.date(2026, 12, 2)
+        )
+
+        movidas = arrastrar_pendientes(hoy=datetime.date(2026, 12, 5))
+        sana.refresh_from_db()
+        rota.refresh_from_db()
+
+        self.assertEqual(movidas, 2)
+        self.assertEqual(sana.fecha_programada, datetime.date(2026, 12, 5))
+        self.assertEqual(sana.fecha_original, datetime.date(2026, 12, 2))
+        self.assertEqual(rota.fecha_original, datetime.date(2026, 12, 1))
 
     def test_una_visita_arrastrada_esta_atrasada_y_se_ve_en_el_detalle(self):
         visita = self._visita(fecha=datetime.date(2026, 12, 1))
@@ -3408,6 +3533,16 @@ class CalendarioEntriesTests(TestCase):
         for campo in ("title", "subtitle", "description"):
             self.assertNotIn("<img", entry[campo])
             self.assertNotIn('"><', entry[campo])
+
+    def test_los_huecos_caben_en_las_horas_visibles_de_la_rejilla(self):
+        # La rejilla se crea con startHour 7 y endHour 17: un hueco mas alla
+        # contaria como colocado sin verse nunca.
+        from .services.calendario_entries_service import (
+            _HUECOS_POR_DIA,
+            _MINUTOS_POR_HUECO,
+        )
+
+        self.assertEqual(_HUECOS_POR_DIA * _MINUTOS_POR_HUECO, (17 - 7) * 60)
 
     def test_las_visitas_sin_hueco_llegan_para_la_lista_de_pendientes(self):
         # Pasado el tope de huecos de un dia, la visita no es una entrada de
@@ -3773,6 +3908,42 @@ class PlanEnElAltaTests(TestCase):
         )
         self.assertEqual(Dispositivo.objects.count(), 0)
         self.assertEqual(PlanMantenimiento.objects.count(), 0)
+
+    def test_un_superusuario_sin_area_no_puede_crear_un_plan_huerfano(self):
+        # Quien ve todas las areas pasaba la comprobacion aunque el equipo
+        # quedara con area NULL, y entonces el plan no aparecia en ningun
+        # calendario. Invariante: ningun equipo nace sin area y con plan.
+        sin_perfil = User.objects.create_superuser("zz_alta_root", password="x")
+        datos = self._datos(frecuencia=6, primera_visita=datetime.date(2027, 1, 15))
+        respuesta = self._post(datos, usuario=sin_perfil)
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertIn(
+            "no pertenece a un área de mantenimiento",
+            str(respuesta.context["form"].non_field_errors()),
+        )
+        self.assertEqual(Dispositivo.objects.count(), 0)
+        self.assertEqual(PlanMantenimiento.objects.count(), 0)
+
+    def test_sin_responsables_en_su_area_el_error_lo_dice(self):
+        # Un usuario con perfil solo en BIOMEDICO no entra en la lista de
+        # mantenimiento (eso lo da EQ): con nadie mas en el grupo el selector
+        # queda vacio, y el mensaje no debe culpar a quien registra.
+        from usuario.models import PerfilUnidad
+
+        PerfilUnidad.objects.filter(usuario=self.registrante).delete()
+        solo_bio = User.objects.create_user("zz_alta_solo_bio", password="x")
+        PerfilUnidad.objects.create(
+            usuario=solo_bio, servicio_unidad=self.unidad_bio, rol="digitador"
+        )
+        datos = self._datos(frecuencia=6, primera_visita=datetime.date(2027, 1, 15))
+        datos["responsable_plan"] = ""
+        formulario = DispositivoCreateForm(data=datos, usuario=solo_bio)
+        self.assertFalse(formulario.is_valid())
+        self.assertFalse(formulario.fields["responsable_plan"].queryset.exists())
+        self.assertIn(
+            "No hay responsables de mantenimiento registrados en su área",
+            str(formulario.non_field_errors()),
+        )
 
     def test_sin_area_y_sin_frecuencia_el_alta_sigue_siendo_inventario(self):
         respuesta = self._post(self._datos(), usuario=self.registrante_sin_area)
