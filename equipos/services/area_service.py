@@ -56,7 +56,7 @@ def unidad_de(user):
     nombre = area_de(user)
     if nombre is None:
         return None
-    return Unidad.objects.filter(nombre_unidad=nombre).first()
+    return Unidad.objects.filter(nombre_unidad=nombre).order_by("pk").first()
 
 
 def usuarios_en_areas(areas):

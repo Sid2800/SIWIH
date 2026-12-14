@@ -555,11 +555,13 @@
                         </p>
                     {% endif %}
                 {% endif %}
-                <a class="formularioBotones-boton"
-                   href="{% url 'programar_mantenimiento_equipos' dispositivo.pk %}">
-                    <i class="bi bi-calendar-plus"></i>
-                    {% if plan_mantenimiento %}Ver plan{% else %}Programar mantenimiento{% endif %}
-                </a>
+                {% if puede_programar_mantenimiento %}
+                    <a class="formularioBotones-boton"
+                       href="{% url 'programar_mantenimiento_equipos' dispositivo.pk %}">
+                        <i class="bi bi-calendar-plus"></i>
+                        {% if plan_mantenimiento %}Ver plan{% else %}Programar mantenimiento{% endif %}
+                    </a>
+                {% endif %}
             </div>
 
             {% if atenciones %}

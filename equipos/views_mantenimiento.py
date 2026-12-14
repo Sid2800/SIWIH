@@ -737,7 +737,7 @@ def _contexto_de_la_orden(orden, request):
         "orden": orden,
         "equipos": equipos,
         "actividades": actividades,
-        "form_equipo": EquipoEnOrdenForm(orden=orden),
+        "form_equipo": EquipoEnOrdenForm(orden=orden, usuario=request.user),
         "form_actividad": ActividadEnOrdenForm(),
         # Lo que normalmente se le hace a este tipo, para poder elegir en vez
         # de escribir. Se ofrece, no se precarga: nadie debe acabar firmando
@@ -781,7 +781,7 @@ def agregar_equipo_orden(request, orden_id):
             {"error": "La orden está cerrada: ya no admite cambios."}, status=400
         )
 
-    formulario = EquipoEnOrdenForm(request.POST, orden=orden)
+    formulario = EquipoEnOrdenForm(request.POST, orden=orden, usuario=request.user)
 
     if not formulario.is_valid():
         return JsonResponse({"errores": formulario.errors}, status=400)

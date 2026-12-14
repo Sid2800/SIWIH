@@ -26,7 +26,11 @@ from .models import (
     TipoDispositivo,
 )
 from .decorators import exige_editar_equipos, exige_ver_equipos
-from .permisos import puede_actuar_sobre_dispositivo, puede_visualizar_equipos
+from .permisos import (
+    puede_actuar_sobre_dispositivo,
+    puede_gestionar_mantenimiento_equipos,
+    puede_visualizar_equipos,
+)
 from .services.area_service import AREAS_DE_MANTENIMIENTO, unidad_de
 from .services.calendario_service import crear_plan
 from .services.garantia_service import calcular_estado_garantia
@@ -220,7 +224,16 @@ def _puede_programar_el_alta(usuario, form):
     if not form.requiere_plan:
         return True
 
-    if puede_actuar_sobre_dispositivo(usuario, Dispositivo(area=unidad_de(usuario))):
+    # Quien ve todas las areas pasa la comprobacion de permisos aunque el
+    # equipo no tenga area, y justo ese es el caso que se quiere impedir: el
+    # plan nace con area NULL y ningun filtro del calendario lo alcanza. Por
+    # eso el area propia se exige siempre, sin excepcion para admin ni
+    # superusuario. Invariante: ningun equipo se crea con area NULL y plan.
+    unidad = unidad_de(usuario)
+
+    if unidad is not None and puede_actuar_sobre_dispositivo(
+        usuario, Dispositivo(area=unidad)
+    ):
         return True
 
     form.add_error(
@@ -598,6 +611,12 @@ def detalle_dispositivo(request, dispositivo_id):
             "ultima_realizada": ultima_realizada,
             "proxima_visita": proxima_visita,
             "atenciones": atenciones,
+            # El boton lleva a una ruta que exige permiso y area del equipo;
+            # ofrecerlo a quien no cumple solo lo manda a "acceso denegado".
+            "puede_programar_mantenimiento": (
+                puede_gestionar_mantenimiento_equipos(request.user)
+                and puede_actuar_sobre_dispositivo(request.user, dispositivo)
+            ),
             **contexto_imagenes,
         }
     )

@@ -11,6 +11,7 @@ from expediente.models import ExpedienteUbicacion
 from rrhh.models import Empleado
 from usuario.models import PerfilUnidad
 
+from .permisos import areas_visibles, puede_actuar_sobre_dispositivo
 from .services.area_service import areas_hermanas, usuarios_en_areas
 
 from .models import (
@@ -1096,6 +1097,18 @@ class DispositivoCreateForm(forms.ModelForm):
                     "Indique quién hará el mantenimiento.",
                 )
 
+            # Con la lista vacia el campo obligatorio no tiene salida, y el
+            # mensaje de arriba culparia a quien registra de algo que no puede
+            # corregir. Se dice la causa real.
+            if not self.fields["responsable_plan"].queryset.exists():
+                self.add_error(
+                    None,
+                    "No hay responsables de mantenimiento registrados en su "
+                    "área, así que este equipo no puede quedar con preventivo "
+                    "programado. Pida que se registre al personal de su área "
+                    "o que lo registre otra persona.",
+                )
+
         return cleaned_data
 
 
@@ -2176,11 +2189,19 @@ class EquipoEnOrdenForm(forms.ModelForm):
             ),
         }
 
-    def __init__(self, *args, orden=None, **kwargs):
+    def __init__(self, *args, orden=None, usuario=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.orden = orden or getattr(self.instance, "orden", None)
+        self.usuario = usuario
 
         candidatos = Dispositivo.objects.select_related("tipo", "marca", "modelo")
+
+        # Poner un equipo en la hoja es actuar sobre el: arrastra la orden al
+        # listado de su area y escribe un registro de mantenimiento. Solo se
+        # ofrecen los del grupo de areas de quien opera.
+        self._areas = areas_visibles(usuario) if usuario is not None else None
+        if self._areas is not None:
+            candidatos = candidatos.filter(area__nombre_unidad__in=self._areas)
 
         if self.orden is not None:
             candidatos = candidatos.filter(tipo_id=self.orden.tipo_id)
@@ -2199,6 +2220,22 @@ class EquipoEnOrdenForm(forms.ModelForm):
         self.fields["dispositivo"].widget.attrs.update(
             {"class": "formularioCampo-select"}
         )
+
+    def clean_dispositivo(self):
+        dispositivo = self.cleaned_data.get("dispositivo")
+
+        # El queryset ya lo impide, pero se comprueba con la misma regla que
+        # usan las demas rutas por si el campo cambia de origen algun dia.
+        if (
+            dispositivo is not None
+            and self.usuario is not None
+            and not puede_actuar_sobre_dispositivo(self.usuario, dispositivo)
+        ):
+            raise forms.ValidationError(
+                "Ese equipo es de otra área de mantenimiento."
+            )
+
+        return dispositivo
 
     def save(self, commit=True):
         fila = super().save(commit=False)
