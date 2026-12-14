@@ -104,9 +104,9 @@ git commit -m "feat(equipos): el area del usuario sale de su perfil de unidad"
 
 **Interfaces:**
 - Consumes: `area_de` de la Tarea 1.
-- Produces: `Dispositivo.area` (`CharField(max_length=100, db_index=True)`), que sustituye a `Dispositivo.area_gestora`.
+- Produces: `Dispositivo.area` — `ForeignKey("servicio.Unidad", on_delete=models.PROTECT, related_name="equipos_gestionados", db_index=True)`, que sustituye a `Dispositivo.area_gestora`.
 
-Se guarda el **nombre** del area y no una clave foranea a `Unidad` a proposito: el area del equipo es un hecho historico del momento del registro, y renombrar o desactivar una unidad despues no debe reescribir el pasado.
+Va como llave foranea y no como texto: renombrar una unidad exige permiso y en la practica se crea una nueva, asi que el riesgo de reescribir el pasado no se da. `PROTECT` ademas impide borrar una unidad que tenga equipos colgando.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -114,7 +114,12 @@ Se guarda el **nombre** del area y no una clave foranea a `Unidad` a proposito: 
 class AreaDelEquipoTests(TestCase):
     def test_el_alta_toma_el_area_de_quien_registra(self):
         dispositivo = self._alta(usuario=self.usuario_biomedico)
-        self.assertEqual(dispositivo.area, "BIOMEDICO")
+        self.assertEqual(dispositivo.area, self.unidad_biomedico)
+
+    def test_no_se_puede_borrar_una_unidad_con_equipos(self):
+        self._alta(usuario=self.usuario_biomedico)
+        with self.assertRaises(ProtectedError):
+            self.unidad_biomedico.delete()
 
     def test_el_formulario_ya_no_pide_el_area(self):
         self.assertNotIn("area_gestora", DispositivoForm().fields)
@@ -125,7 +130,9 @@ class AreaDelEquipoTests(TestCase):
 
 - [ ] **Step 3: Migracion de datos y esquema**
 
-Un solo paso en `0046`: agregar `area`, copiar `area_gestora.nombre` a `area` en las filas existentes (hay un unico dispositivo, `DISP-00002`, con `INFORMATICA`; queda tal cual como dato historico), quitar `area_gestora` de `Dispositivo` y borrar el modelo `AreaGestora`. `RunPython` con su inversa.
+Un solo paso en `0046`: agregar `area` como FK nullable a `servicio.Unidad`, resolver las filas existentes buscando la `Unidad` cuyo `nombre_unidad` coincida con el `AreaGestora.nombre` actual (hay un unico dispositivo, `DISP-00002`, con `INFORMATICA`; si no existe esa unidad se deja en nulo y se reporta en la salida de la migracion), quitar `area_gestora` de `Dispositivo` y borrar el modelo `AreaGestora`. `RunPython` con su inversa.
+
+`area` queda **nullable**: un equipo registrado por alguien sin area de mantenimiento no puede inventarse una.
 
 - [ ] **Step 4: Quitar `area_gestora` del codigo**
 
