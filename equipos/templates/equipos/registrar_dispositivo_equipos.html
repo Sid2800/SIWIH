@@ -45,7 +45,7 @@
            aparato delante: primero se ve que es y se le toma la foto, luego se
            lee su placa, despues se pregunta de quien es y donde queda, y al
            final se consultan los papeles. Lo obligatorio son cinco campos
-           (tipo, tecnologia, foto, responsable, unidad y area gestora); todo
+           (tipo, tecnologia, foto, responsable y unidad); todo
            lo demas puede completarse despues desde la edicion, para que un
            registro en la sala no se atasque por un dato que esta en oficina.
         {% endcomment %}
@@ -405,7 +405,7 @@
            abre solo para que el usuario no tenga que buscarlo.
         {% endcomment %}
         <details class="equipos-registro__opcionales equipos-registro__opcionales--datos"
-                 {% if form.frecuencia_mantenimiento_meses.errors or form.vida_util_anios.errors or form.observaciones.errors %}open{% endif %}>
+                 {% if form.frecuencia_mantenimiento_meses.errors or form.fecha_primera_visita.errors or form.responsable_plan.errors or form.vida_util_anios.errors or form.observaciones.errors %}open{% endif %}>
             <summary class="equipos-registro__opcionales-resumen">
                 <h3 class="equipos-registro__opcionales-titulo">
                     <span class="equipos-registro__paso">6</span>
@@ -425,6 +425,22 @@
                         {{ form.frecuencia_mantenimiento_meses }}
                         {{ form.frecuencia_mantenimiento_meses.errors }}
                     </div>
+                    {% comment %}
+                       Obligatorios solo si el equipo tiene frecuencia (propia o
+                       de su tipo): de aqui sale su calendario de preventivos.
+                    {% endcomment %}
+                    {% if form.fecha_primera_visita %}
+                    <div class="equipos-registro__campo">
+                        <label for="primera_visita_dispositivo">Fecha de la primera visita</label>
+                        {{ form.fecha_primera_visita }}
+                        {{ form.fecha_primera_visita.errors }}
+                    </div>
+                    <div class="equipos-registro__campo">
+                        <label for="responsable_plan_dispositivo">Responsable del mantenimiento</label>
+                        {{ form.responsable_plan }}
+                        {{ form.responsable_plan.errors }}
+                    </div>
+                    {% endif %}
                     {% comment %}
                        Activo fijo la pide para la depreciacion, y junto con la
                        fecha de instalacion permite anticipar reemplazos.

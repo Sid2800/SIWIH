@@ -26,8 +26,9 @@ from .models import (
     TipoDispositivo,
 )
 from .decorators import exige_editar_equipos, exige_ver_equipos
-from .permisos import puede_visualizar_equipos
+from .permisos import puede_actuar_sobre_dispositivo, puede_visualizar_equipos
 from .services.area_service import AREAS_DE_MANTENIMIENTO, unidad_de
+from .services.calendario_service import crear_plan
 from .services.garantia_service import calcular_estado_garantia
 from .view_helpers import (
     _obtener_asignacion_actual,
@@ -111,7 +112,11 @@ def registrar_dispositivo(request):
         request.FILES or None,
     )
 
-    if request.method == "POST" and form.is_valid():
+    if (
+        request.method == "POST"
+        and form.is_valid()
+        and _puede_programar_el_alta(request.user, form)
+    ):
         registro_completo = False
         dispositivo = None
         try:
@@ -132,6 +137,19 @@ def registrar_dispositivo(request):
                     request.user,
                     "Asignación inicial del equipo.",
                 )
+
+                # Dentro de la misma transaccion: si algo falla despues (la foto,
+                # por ejemplo), el rollback se lleva tambien el plan y no queda ni
+                # equipo sin calendario ni calendario sin equipo.
+                if form.requiere_plan:
+                    crear_plan(
+                        dispositivo=dispositivo,
+                        responsable=form.cleaned_data["responsable_plan"],
+                        frecuencia_meses=form.frecuencia_efectiva,
+                        fecha_inicio=form.cleaned_data["fecha_primera_visita"],
+                        trabaja_fines_de_semana=False,
+                        creado_por=request.user,
+                    )
 
                 foto_general = form.cleaned_data["foto_general"]
                 foto_general.seek(0)
@@ -191,6 +209,27 @@ def registrar_dispositivo(request):
             "estado_label": "Estado inicial *",
         },
     )
+
+
+def _puede_programar_el_alta(usuario, form):
+    # El area del equipo es la de quien lo registra, y solo quien es de esa area
+    # (o ve todas) puede programarle mantenimiento. Quien no tiene area dejaria
+    # un equipo con preventivo exigido que nadie puede programar ni ver en su
+    # calendario, y sin avisar. Se rechaza el alta en vez de crear ese huerfano.
+    if not form.requiere_plan:
+        return True
+
+    if puede_actuar_sobre_dispositivo(usuario, Dispositivo(area=unidad_de(usuario))):
+        return True
+
+    form.add_error(
+        None,
+        "Este equipo requiere mantenimiento preventivo, pero su usuario no "
+        "pertenece a un área de mantenimiento (Soporte Tecnológico, Biomédico "
+        "o Mantenimiento) y el equipo quedaría sin nadie que pueda programarlo. "
+        "Pida que lo registre una persona de esa área.",
+    )
+    return False
 
 
 def _crear_asignacion_dispositivo(dispositivo, form, usuario, observaciones):

@@ -531,6 +531,34 @@ class DispositivoCreateForm(forms.ModelForm):
             }
         ),
     )
+    # El plan nace con el equipo: sin esto el preventivo era un paso aparte que
+    # alguien tenia que acordarse de hacer, y los equipos quedaban sin calendario.
+    # No son obligatorios por si solos sino cuando hay frecuencia (la propia o la
+    # de su tipo); ver clean(). No se llama "responsable" porque ese nombre ya es
+    # el empleado a cargo del equipo.
+    fecha_primera_visita = forms.DateField(
+        required=False,
+        label="Fecha de la primera visita",
+        widget=forms.DateInput(
+            attrs={
+                "class": "formularioCampo-date",
+                "id": "primera_visita_dispositivo",
+                "type": "date",
+            },
+            format="%Y-%m-%d",
+        ),
+    )
+    responsable_plan = forms.ModelChoiceField(
+        queryset=User.objects.none(),
+        required=False,
+        label="Responsable del mantenimiento",
+        widget=forms.Select(
+            attrs={
+                "class": "formularioCampo-select",
+                "id": "responsable_plan_dispositivo",
+            }
+        ),
+    )
     # Se declara aparte para aceptar el importe escrito a la hondureña. Va como
     # texto y no como <input type="number">: ese control depende del idioma del
     # navegador y, con la configuracion en español, llega a rechazar el punto
@@ -717,6 +745,17 @@ class DispositivoCreateForm(forms.ModelForm):
             kwargs["initial"] = initial
 
         super().__init__(*args, **kwargs)
+
+        if self.instance and self.instance.pk:
+            # El plan se crea solo al dar de alta. En edicion se gestiona desde
+            # el calendario; dejar estos campos aqui prometeria un cambio que
+            # el guardado no hace.
+            del self.fields["fecha_primera_visita"]
+            del self.fields["responsable_plan"]
+        else:
+            self.fields["responsable_plan"].queryset = usuarios_de_mantenimiento()
+            self.fields["responsable_plan"].label_from_instance = _nombre_de_usuario
+            self.fields["responsable_plan"].empty_label = "Seleccione el responsable"
 
         # F/ se muestra como prefijo fijo en el HTML; el usuario solo edita
         # los digitos. Al guardar, el normalizador vuelve a agregarlo.
@@ -983,6 +1022,66 @@ class DispositivoCreateForm(forms.ModelForm):
         return normalizar_inventario_numero_ficha(
             self.cleaned_data.get("inventario_numero_ficha")
         )
+
+    def clean_fecha_primera_visita(self):
+        fecha = self.cleaned_data.get("fecha_primera_visita")
+
+        # Misma regla que al programar a mano: una primera visita en el pasado
+        # dejaria el equipo naciendo atrasado, con una alerta que nadie causo.
+        if fecha and fecha < timezone.localdate():
+            raise forms.ValidationError(
+                "La primera visita no puede quedar en el pasado."
+            )
+
+        return fecha
+
+    @property
+    def frecuencia_efectiva(self):
+        """Los meses con que se crearia el plan: la propia o la de su tipo.
+
+        Se mira la efectiva y no solo el campo del formulario porque, en blanco,
+        el equipo hereda la de su tipo: quien no escribe nada igualmente queda
+        sujeto a un preventivo y el alta debe pedirle la fecha.
+        """
+        if not hasattr(self, "cleaned_data"):
+            return None
+
+        propia = self.cleaned_data.get("frecuencia_mantenimiento_meses")
+        if propia:
+            return propia
+
+        tipo = self.cleaned_data.get("tipo")
+        return tipo.frecuencia_mantenimiento_meses if tipo else None
+
+    @property
+    def requiere_plan(self):
+        return (
+            "fecha_primera_visita" in self.fields
+            and bool(self.frecuencia_efectiva)
+        )
+
+    def clean(self):
+        cleaned_data = super().clean()
+
+        if self.requiere_plan:
+            # Con frecuencia, las dos piezas son obligatorias: un equipo con
+            # frecuencia y sin fecha o sin responsable no tendria calendario.
+            if not cleaned_data.get("fecha_primera_visita") and (
+                "fecha_primera_visita" not in self.errors
+            ):
+                self.add_error(
+                    "fecha_primera_visita",
+                    "Indique la fecha de la primera visita de mantenimiento.",
+                )
+            if not cleaned_data.get("responsable_plan") and (
+                "responsable_plan" not in self.errors
+            ):
+                self.add_error(
+                    "responsable_plan",
+                    "Indique quién hará el mantenimiento.",
+                )
+
+        return cleaned_data
 
 
 

@@ -3582,3 +3582,206 @@ class OrdenPdfTests(TestCase):
             self.client.get(url)
 
         self.assertEqual(len(muchas), len(pocas))
+
+
+class PlanEnElAltaTests(TestCase):
+    """Dar de alta el equipo deja configurado su preventivo."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from usuario.models import PerfilUnidad
+
+        cls.admin = User.objects.create_superuser("zz_alta_admin", password="x")
+        cls.unidad_bio = Unidad.objects.create(
+            nombre_unidad="BIOMEDICO",
+            nombre_corto_unidad="BIO",
+            creado_por=cls.admin,
+            modificado_por=cls.admin,
+        )
+        cls.unidad_eq = Unidad.objects.filter(nombre_corto_unidad="EQ").first() or (
+            Unidad.objects.create(
+                nombre_unidad="EQUIPOS",
+                nombre_corto_unidad="EQ",
+                creado_por=cls.admin,
+                modificado_por=cls.admin,
+            )
+        )
+        cls.registrante = User.objects.create_superuser("zz_alta_bio", password="x")
+        PerfilUnidad.objects.create(
+            usuario=cls.registrante,
+            servicio_unidad=cls.unidad_bio,
+            rol="digitador",
+        )
+        # Puede editar equipos (EQ) pero no pertenece a ningun area de taller.
+        cls.registrante_sin_area = User.objects.create_user(
+            "zz_alta_sin_area", password="x"
+        )
+        PerfilUnidad.objects.create(
+            usuario=cls.registrante_sin_area,
+            servicio_unidad=cls.unidad_eq,
+            rol="digitador",
+        )
+        cls.tipo = TipoDispositivo.objects.create(
+            nombre="MONITOR",
+            categoria=CategoriaEquipo.objects.get(nombre="MEDICO"),
+            tecnologia=TecnologiaEquipo.objects.get(nombre="ELECTRONICO"),
+        )
+        cls.tipo_con_frecuencia = TipoDispositivo.objects.create(
+            nombre="AUTOCLAVE",
+            categoria=CategoriaEquipo.objects.get(nombre="MEDICO"),
+            tecnologia=TecnologiaEquipo.objects.get(nombre="ELECTRONICO"),
+            frecuencia_mantenimiento_meses=3,
+        )
+        cls.procedencia = Procedencia.objects.create(
+            nombre="PROVEEDOR", tipo=TipoProcedencia.EMPRESA
+        )
+        cls.empleado = Empleado.objects.create(
+            dni="0801199088888",
+            primer_nombre="ANA",
+            primer_apellido="LOPEZ",
+            estado=EstadoRegistro.ACTIVO,
+            creado_por=cls.admin,
+            modificado_por=cls.admin,
+        )
+        cls.ubicacion = ExpedienteUbicacion.objects.create(
+            unidad_no_clinica=cls.unidad_bio,
+            tipo=ExpedienteUbicacion.TIPO_NO_CLINICA,
+        )
+
+    def _datos(self, frecuencia=None, primera_visita=None, responsable=True, tipo=None):
+        datos = {
+            "tipo": (tipo or self.tipo).pk,
+            "modalidad_procedencia": ModalidadProcedencia.COMPRA,
+            "procedencia": self.procedencia.pk,
+            "estado": EstadoDispositivo.OPERATIVO,
+            "criticidad": CriticidadDispositivo.MEDIA,
+            "ubicacion": self.ubicacion.pk,
+            "responsable": self.empleado.pk,
+            "frecuencia_mantenimiento_meses": frecuencia if frecuencia else "",
+            "fecha_primera_visita": (
+                primera_visita.isoformat() if primera_visita else ""
+            ),
+            "responsable_plan": self.registrante.pk if responsable else "",
+        }
+        return datos
+
+    def _post(self, datos, usuario=None, foto_ok=True):
+        from io import BytesIO
+        from unittest import mock
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from PIL import Image
+
+        imagen = BytesIO()
+        Image.new("RGB", (4, 4)).save(imagen, "WEBP")
+        datos["foto_general"] = SimpleUploadedFile(
+            "foto.webp", imagen.getvalue(), content_type="image/webp"
+        )
+        self.client.force_login(usuario or self.registrante)
+        with mock.patch(
+            "equipos.views_inventario.MediaService.subir_imagen_dispositivo",
+            return_value={"ok": foto_ok},
+        ):
+            return self.client.post(reverse("registrar_dispositivo_equipos"), datos)
+
+    def _alta(self, **kwargs):
+        respuesta = self._post(self._datos(**kwargs))
+        self.assertEqual(
+            respuesta.status_code,
+            302,
+            respuesta.context["form"].errors if respuesta.context else None,
+        )
+        return Dispositivo.objects.get()
+
+    def test_con_frecuencia_el_alta_deja_el_plan_creado(self):
+        dispositivo = self._alta(
+            frecuencia=6, primera_visita=datetime.date(2027, 1, 15)
+        )
+        plan = dispositivo.plan_mantenimiento
+        self.assertTrue(plan.activo)
+        self.assertEqual(plan.frecuencia_meses, 6)
+        self.assertEqual(plan.fecha_inicio, datetime.date(2027, 1, 15))
+        self.assertEqual(plan.responsable, self.registrante)
+        self.assertEqual(plan.creado_por, self.registrante)
+        self.assertTrue(plan.visitas.exists())
+        self.assertEqual(
+            plan.visitas.order_by("fecha_programada").first().fecha_programada,
+            datetime.date(2027, 1, 15),
+        )
+
+    def test_sin_frecuencia_no_se_crea_plan_ni_se_exige_fecha(self):
+        dispositivo = self._alta(frecuencia=None)
+        self.assertFalse(hasattr(dispositivo, "plan_mantenimiento"))
+        self.assertEqual(PlanMantenimiento.objects.count(), 0)
+
+    def test_con_frecuencia_y_sin_fecha_el_formulario_no_valida(self):
+        formulario = DispositivoCreateForm(
+            data=self._datos(frecuencia=6, primera_visita=None)
+        )
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("fecha_primera_visita", formulario.errors)
+
+    def test_con_frecuencia_y_sin_responsable_el_formulario_no_valida(self):
+        formulario = DispositivoCreateForm(
+            data=self._datos(
+                frecuencia=6,
+                primera_visita=datetime.date(2027, 1, 15),
+                responsable=False,
+            )
+        )
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("responsable_plan", formulario.errors)
+
+    def test_la_frecuencia_del_tipo_tambien_exige_la_fecha(self):
+        # Frecuencia propia en blanco: hereda la del tipo y el equipo igual
+        # queda sujeto a preventivo.
+        formulario = DispositivoCreateForm(
+            data=self._datos(tipo=self.tipo_con_frecuencia)
+        )
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("fecha_primera_visita", formulario.errors)
+
+    def test_la_primera_visita_no_puede_estar_en_el_pasado(self):
+        formulario = DispositivoCreateForm(
+            data=self._datos(
+                frecuencia=6,
+                primera_visita=timezone.localdate() - datetime.timedelta(days=1),
+            )
+        )
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("fecha_primera_visita", formulario.errors)
+
+    def test_si_la_foto_falla_no_queda_ni_equipo_ni_plan(self):
+        respuesta = self._post(
+            self._datos(frecuencia=6, primera_visita=datetime.date(2027, 1, 15)),
+            foto_ok=False,
+        )
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(Dispositivo.objects.count(), 0)
+        self.assertEqual(PlanMantenimiento.objects.count(), 0)
+        self.assertEqual(VisitaPreventiva.objects.count(), 0)
+
+    def test_sin_area_y_con_frecuencia_el_alta_se_rechaza_con_mensaje(self):
+        # Un equipo sin area no lo puede programar nadie de un area: se rechaza
+        # en vez de crear un huerfano en silencio.
+        datos = self._datos(frecuencia=6, primera_visita=datetime.date(2027, 1, 15))
+        respuesta = self._post(datos, usuario=self.registrante_sin_area)
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertIn(
+            "no pertenece a un área de mantenimiento",
+            str(respuesta.context["form"].non_field_errors()),
+        )
+        self.assertEqual(Dispositivo.objects.count(), 0)
+        self.assertEqual(PlanMantenimiento.objects.count(), 0)
+
+    def test_sin_area_y_sin_frecuencia_el_alta_sigue_siendo_inventario(self):
+        respuesta = self._post(self._datos(), usuario=self.registrante_sin_area)
+        self.assertEqual(respuesta.status_code, 302)
+        self.assertIsNone(Dispositivo.objects.get().area)
+
+    def test_la_edicion_no_pide_los_campos_del_plan(self):
+        dispositivo = _dispositivo_de_prueba(self.admin)
+        formulario = DispositivoCreateForm(instance=dispositivo)
+        self.assertNotIn("fecha_primera_visita", formulario.fields)
+        self.assertNotIn("responsable_plan", formulario.fields)
+
