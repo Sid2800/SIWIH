@@ -25,9 +25,14 @@ from django.db import migrations, models
 # El catalogo de gestoras y las unidades las nombraron personas distintas en
 # momentos distintos, y no siempre coinciden letra por letra. Aqui van los pares
 # que se sabe que son la misma area, para que el enlace no los deje en nulo en
-# silencio. ANALOGICA e INFORMATICA no tienen unidad equivalente y deben quedar
+# silencio. INFORMATICA entra aqui por decision del hospital: ese equipo pasa a
+# SOPORTE TECNOLOGICO, que es la unidad que hoy atiende esa clase de
+# mantenimiento. ANALOGICA y REDES no tienen unidad equivalente y deben quedar
 # sin area; el aviso de abajo las reporta.
-GESTORA_A_UNIDAD = {"BIOMEDICA": "BIOMEDICO"}
+GESTORA_A_UNIDAD = {
+    "BIOMEDICA": "BIOMEDICO",
+    "INFORMATICA": "SOPORTE TECNOLOGICO",
+}
 UNIDAD_A_GESTORA = {v: k for k, v in GESTORA_A_UNIDAD.items()}
 
 
