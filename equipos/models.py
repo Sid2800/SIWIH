@@ -2403,3 +2403,198 @@ class ActividadEnOrdenTrabajo(models.Model):
 
     def __str__(self):
         return f"{self.orden.numero_orden} - {self.actividad.nombre}"
+
+
+class EstadoTicket(models.IntegerChoices):
+    """Donde va un encargo en la cola."""
+
+    PEDIDO = 1, "Pedido"
+    ACEPTADO = 2, "Aceptado"
+    RESUELTO = 3, "Resuelto"
+    RECHAZADO = 4, "Rechazado"
+    RETIRADO = 5, "Retirado"
+
+
+class CorrelativoTicket(models.Model):
+    """Contador de tickets de un anio.
+
+    Una fila por anio con el ultimo numero entregado. Existe aparte de
+    TicketMantenimiento porque el correlativo reinicia cada enero y no puede
+    salir del `pk`, que nunca reinicia; ademas la fila es lo que se bloquea
+    para que dos peticiones simultaneas no reciban el mismo turno.
+    """
+
+    anio = models.PositiveIntegerField(unique=True)
+    ultimo = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "equipo_correlativo_ticket"
+        verbose_name = "Correlativo de tickets"
+        verbose_name_plural = "Correlativos de tickets"
+
+    def __str__(self):
+        return f"{self.anio}: {self.ultimo}"
+
+
+class TicketMantenimiento(models.Model):
+    """El turno de un encargo: quien pidio, para que, a quien y en que lugar de la cola.
+
+    Es un turno, como el numero que se saca en un banco, y no un expediente:
+    lo que se hace y a que aparato vive en la orden de trabajo. El ticket solo
+    dice quien pidio ayuda, por que equipo, a quien se le encargo y por donde
+    va, y por eso nunca se borra: es lo que permite contar cuantos encargos
+    hubo por dia, mes o anio.
+
+    Quien pide no elige la criticidad: la fija quien lo acepta, porque es
+    quien puede juzgar cuanto urge. Por eso nace sin ella.
+    """
+
+    PREFIJO = "TK"
+
+    # Equipo registrado, o nombre escrito cuando todavia no lo esta. Nunca
+    # los dos ni ninguno: ver `clean`.
+    dispositivo = models.ForeignKey(
+        Dispositivo,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="tickets",
+        verbose_name="Equipo",
+    )
+    equipo_descrito = models.CharField(
+        max_length=150,
+        blank=True,
+        verbose_name="Equipo (escrito)",
+    )
+    ficha_o_inventario = models.CharField(
+        max_length=60,
+        blank=True,
+        verbose_name="Ficha o inventario",
+    )
+    area_destino = models.ForeignKey(
+        "servicio.Unidad",
+        on_delete=models.PROTECT,
+        related_name="tickets_recibidos",
+        verbose_name="Área que atiende",
+    )
+    asignado_a = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name="tickets_asignados_equipos",
+        verbose_name="Asignado a",
+    )
+    criticidad = models.PositiveSmallIntegerField(
+        choices=CriticidadDispositivo.choices,
+        null=True,
+        blank=True,
+        verbose_name="Criticidad",
+    )
+    problema = models.TextField(verbose_name="Descripción del problema")
+    estado = models.PositiveSmallIntegerField(
+        choices=EstadoTicket.choices,
+        default=EstadoTicket.PEDIDO,
+        db_index=True,
+    )
+    origen = models.PositiveSmallIntegerField(
+        choices=OrigenOrdenTrabajo.choices,
+        default=OrigenOrdenTrabajo.DIGITAL,
+        verbose_name="Origen de la solicitud",
+    )
+    # Vacio cuando el pedido llego en papel: quien lo pidio puede no tener
+    # usuario, y entonces su nombre queda en `solicitado_por`.
+    solicitante = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="tickets_pedidos_equipos",
+    )
+    solicitado_por = models.CharField(
+        max_length=150,
+        blank=True,
+        verbose_name="Solicitado por",
+    )
+    fecha_solicitud = models.DateField(
+        default=timezone.localdate,
+        verbose_name="Fecha de la solicitud",
+    )
+    anio = models.PositiveIntegerField()
+    correlativo = models.PositiveIntegerField()
+    orden = models.ForeignKey(
+        OrdenTrabajoMantenimiento,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="tickets",
+        verbose_name="Orden de trabajo",
+    )
+    motivo_rechazo = models.TextField(blank=True, verbose_name="Motivo del rechazo")
+    fecha_creado = models.DateTimeField(auto_now_add=True)
+    creado_por = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name="tickets_creados_equipos",
+    )
+
+    class Meta:
+        db_table = "equipo_ticket_mantenimiento"
+        verbose_name = "Ticket de mantenimiento"
+        verbose_name_plural = "Tickets de mantenimiento"
+        ordering = ["-anio", "-correlativo"]
+        constraints = [
+            # La garantia real contra dos turnos iguales. Sin condicion, asi
+            # que MySQL la respeta (no es el caso del aviso W036).
+            models.UniqueConstraint(
+                fields=["anio", "correlativo"],
+                name="equipo_ticket_correlativo_unico",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["estado", "criticidad"],
+                name="equipo_ticket_estado_crit_idx",
+            ),
+            models.Index(
+                fields=["asignado_a", "estado"],
+                name="equipo_ticket_asig_estado_idx",
+            ),
+        ]
+
+    @property
+    def numero_ticket(self):
+        """El turno que se canta: TK-2026-00001."""
+        if not self.pk:
+            return "SIN ASIGNAR"
+        return f"{self.PREFIJO}-{self.anio}-{self.correlativo:05d}"
+
+    def clean(self):
+        errores = {}
+        self.equipo_descrito = (self.equipo_descrito or "").strip()
+        self.solicitado_por = (self.solicitado_por or "").strip()
+
+        if self.dispositivo_id and self.equipo_descrito:
+            errores["equipo_descrito"] = (
+                "El equipo ya está registrado: no se describe a mano."
+            )
+        elif not self.dispositivo_id and not self.equipo_descrito:
+            errores["equipo_descrito"] = (
+                "Escriba el nombre del equipo si no está registrado."
+            )
+
+        if self.fecha_solicitud and self.fecha_solicitud > timezone.localdate():
+            errores["fecha_solicitud"] = "La fecha de la solicitud no puede ser futura."
+
+        if self.estado == EstadoTicket.RECHAZADO and not (
+            self.motivo_rechazo or ""
+        ).strip():
+            errores["motivo_rechazo"] = "Indique por qué se rechaza el ticket."
+
+        if errores:
+            raise ValidationError(errores)
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.numero_ticket

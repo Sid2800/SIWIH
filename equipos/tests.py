@@ -13,7 +13,7 @@ import json
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
-from django.db import connection
+from django.db import connection, transaction
 from django.db.models import ProtectedError
 from django.db.utils import IntegrityError
 from django.test import TestCase
@@ -46,7 +46,11 @@ from .services.area_service import (
     grupo_de,
 )
 from .services.garantia_service import calcular_estado_garantia
-from .services.ticket_service import AREA_POR_CATEGORIA, area_que_atiende
+from .services.ticket_service import (
+    AREA_POR_CATEGORIA,
+    area_que_atiende,
+    siguiente_correlativo,
+)
 from .forms import (
     ColoresOrdenadosField,
     DispositivoCreateForm,
@@ -70,6 +74,7 @@ from .models import (
     ModalidadProcedencia,
     EquipoEnOrdenTrabajo,
     EstadoOrdenTrabajo,
+    EstadoTicket,
     EstadoVisitaPreventiva,
     ClaseMantenimiento,
     VisitaPreventiva,
@@ -83,6 +88,7 @@ from .models import (
     Procedencia,
     TipoDispositivo,
     TecnologiaEquipo,
+    TicketMantenimiento,
     TipoProcedencia,
     UbicacionFisica,
     corresponde_dia_habil,
@@ -4138,3 +4144,103 @@ class AreaQueAtiendeTests(TestCase):
         self.assertEqual(area_de_categoria("INFORMATICA"), "SOPORTE TECNOLOGICO")
         self.assertEqual(area_de_categoria("MEDICO"), "BIOMEDICO")
         self.assertEqual(area_de_categoria("MOBILIARIO CLINICO"), "MANTENIMIENTO")
+
+
+class TicketMantenimientoTests(TestCase):
+    """El ticket es un turno: su numero no se repite y su equipo es uno u otro."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.usuario = User.objects.create_user("zz_ticket_modelo", password="x")
+        cls.area, _ = Unidad.objects.get_or_create(
+            nombre_unidad="BIOMEDICO",
+            defaults={
+                "nombre_corto_unidad": "BIO",
+                "creado_por": cls.usuario,
+                "modificado_por": cls.usuario,
+            },
+        )
+        cls.dispositivo = _dispositivo_de_prueba(cls.usuario)
+
+    def _armar_ticket(self, **cambios):
+        datos = {
+            "dispositivo": self.dispositivo,
+            "area_destino": self.area,
+            "asignado_a": self.usuario,
+            "problema": "No enciende.",
+            "solicitante": self.usuario,
+            "creado_por": self.usuario,
+            "fecha_solicitud": timezone.localdate(),
+        }
+        datos.update(cambios)
+        if "anio" not in datos:
+            datos["anio"] = timezone.localdate().year
+        if "correlativo" not in datos:
+            datos["correlativo"] = siguiente_correlativo(datos["anio"])
+        return TicketMantenimiento(**datos)
+
+    def _ticket_de_prueba(self, **cambios):
+        ticket = self._armar_ticket(**cambios)
+        ticket.save()
+        return ticket
+
+    def test_el_numero_del_ticket_lleva_prefijo_anio_y_cinco_digitos(self):
+        ticket = self._ticket_de_prueba()
+        self.assertEqual(ticket.numero_ticket, f"TK-{ticket.anio}-00001")
+
+    def test_un_ticket_sin_guardar_no_tiene_numero(self):
+        self.assertEqual(self._armar_ticket(correlativo=1).numero_ticket, "SIN ASIGNAR")
+
+    def test_el_correlativo_reinicia_cada_anio(self):
+        self.assertEqual(siguiente_correlativo(2026), 1)
+        self.assertEqual(siguiente_correlativo(2026), 2)
+        self.assertEqual(siguiente_correlativo(2027), 1)
+
+    def test_los_numeros_no_se_repiten_al_pedirlos_en_serie(self):
+        numeros = [siguiente_correlativo(2030) for _ in range(5)]
+        self.assertEqual(numeros, [1, 2, 3, 4, 5])
+
+    def test_dos_tickets_no_pueden_compartir_numero(self):
+        # La garantia real es el constraint de la base, no el bloqueo.
+        primero = self._ticket_de_prueba()
+        # bulk_create se salta save() y con el su full_clean: asi la prueba
+        # llega a la base, que es lo que importa cuando dos peticiones
+        # validan a la vez y ambas creen que el numero esta libre.
+        duplicado = self._armar_ticket(
+            anio=primero.anio, correlativo=primero.correlativo
+        )
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                TicketMantenimiento.objects.bulk_create([duplicado])
+
+    def test_un_ticket_sin_equipo_necesita_el_nombre_escrito(self):
+        with self.assertRaises(ValidationError) as ctx:
+            self._armar_ticket(dispositivo=None, equipo_descrito="").full_clean()
+        self.assertIn("equipo_descrito", ctx.exception.message_dict)
+
+    def test_un_ticket_con_equipo_no_admite_nombre_escrito(self):
+        # Los dos a la vez significa que alguien describio a mano un equipo
+        # que si existe.
+        with self.assertRaises(ValidationError):
+            self._armar_ticket(equipo_descrito="Monitor").full_clean()
+
+    def test_un_ticket_sin_equipo_registrado_se_guarda_con_su_nombre(self):
+        ticket = self._ticket_de_prueba(dispositivo=None, equipo_descrito="Monitor")
+        self.assertIsNone(ticket.dispositivo)
+
+    def test_la_fecha_de_solicitud_no_puede_ser_futura(self):
+        manana = timezone.localdate() + datetime.timedelta(days=1)
+        with self.assertRaises(ValidationError) as ctx:
+            self._armar_ticket(fecha_solicitud=manana).full_clean()
+        self.assertIn("fecha_solicitud", ctx.exception.message_dict)
+
+    def test_rechazar_exige_el_motivo(self):
+        with self.assertRaises(ValidationError) as ctx:
+            self._armar_ticket(estado=EstadoTicket.RECHAZADO).full_clean()
+        self.assertIn("motivo_rechazo", ctx.exception.message_dict)
+
+    def test_un_ticket_nuevo_nace_pedido_digital_y_sin_criticidad(self):
+        ticket = self._ticket_de_prueba()
+        self.assertEqual(ticket.estado, EstadoTicket.PEDIDO)
+        self.assertEqual(ticket.origen, OrigenOrdenTrabajo.DIGITAL)
+        self.assertIsNone(ticket.criticidad)

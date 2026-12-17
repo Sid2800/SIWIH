@@ -1,9 +1,13 @@
 """Reglas de los tickets de mantenimiento y soporte.
 
-Por ahora solo el ruteo: a que area va un encargo segun el equipo. Las
-transiciones, la numeracion y el enganche a la orden de trabajo llegan en las
+Por ahora el ruteo (a que area va un encargo segun el equipo) y la
+numeracion. Las transiciones y el enganche a la orden de trabajo llegan en las
 tareas siguientes de este mismo modulo.
 """
+
+from django.db import transaction
+
+from equipos.models import CorrelativoTicket
 
 # Correspondencia que siembra la migracion 0048. Es solo el punto de partida:
 # la verdad vive en `CategoriaEquipo.area_responsable`, que se corrige desde el
@@ -31,3 +35,22 @@ def area_que_atiende(dispositivo):
     if categoria is None:
         return None
     return categoria.area_responsable
+
+
+def siguiente_correlativo(anio):
+    """Entrega el siguiente numero de ticket del anio, empezando en 1.
+
+    Es el unico punto del modulo que bloquea en vez de numerar por `pk`: el
+    correlativo reinicia cada enero, asi que no puede salir del id, y hay que
+    leer el ultimo entregado y sumarle uno. Si dos peticiones leyeran a la vez
+    recibirian el mismo turno; `select_for_update` sobre la fila del anio hace
+    que la segunda espere a la primera. El bloqueo evita que el error llegue a
+    un usuario; lo que hace imposible un duplicado es el constraint
+    `equipo_ticket_correlativo_unico` de la tabla de tickets.
+    """
+    with transaction.atomic():
+        CorrelativoTicket.objects.get_or_create(anio=anio)
+        fila = CorrelativoTicket.objects.select_for_update().get(anio=anio)
+        fila.ultimo += 1
+        fila.save(update_fields=["ultimo"])
+        return fila.ultimo
