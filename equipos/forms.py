@@ -2474,18 +2474,19 @@ class PedirAyudaForm(forms.Form):
 
         self.area_destino_efectiva = area
 
-        # La lista de personas depende del area, asi que hasta que no hay area
-        # nace vacia: elegir a alguien de otra area dejaria el encargo donde
-        # nadie lo mira.
-        if area is not None:
-            self.fields["asignado_a"].queryset = (
-                User.objects.filter(
-                    is_active=True,
-                    pk__in=usuarios_en_areas([area.nombre_unidad]),
-                )
-                .distinct()
-                .order_by("first_name", "username")
-            )
+        # La lista de personas depende del area. Sin area todavia elegida se
+        # ofrecen las de las tres areas: acotarla a nada obligaria a enviar el
+        # formulario una vez solo para descubrir que la lista existe, y hacer
+        # llenar dos veces lo mismo es de lo que devuelve a la gente al
+        # telefono. Que la persona pertenezca al area elegida lo sigue
+        # exigiendo la validacion del campo, que es donde tiene que estar.
+        areas = AREAS_DE_MANTENIMIENTO if area is None else [area.nombre_unidad]
+
+        self.fields["asignado_a"].queryset = (
+            User.objects.filter(is_active=True, pk__in=usuarios_en_areas(areas))
+            .distinct()
+            .order_by("first_name", "username")
+        )
 
         self.fields["asignado_a"].label_from_instance = _nombre_de_usuario
 

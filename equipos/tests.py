@@ -4901,3 +4901,45 @@ class ZonaDelSolicitanteTests(TestCase):
         )
         self.assertFalse(formulario.is_valid())
         self.assertIn("dispositivo", formulario.errors)
+
+    def test_un_equipo_dado_de_baja_ya_no_aparece_entre_mis_equipos(self):
+        # La baja no cierra la asignacion, asi que el aparato retirado seguiria
+        # a nombre de alguien. Pedirle mantenimiento abriria una orden -y una
+        # hoja firmada- por un equipo que el hospital ya no tiene.
+        self.monitor_critico.estado = EstadoDispositivo.DADO_DE_BAJA
+        self.monitor_critico.save(update_fields=["estado"])
+
+        self.assertNotIn(
+            self.monitor_critico.pk,
+            {equipo.pk for equipo in equipos_a_cargo_de(self.auxiliar)},
+        )
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            data=self._datos(dispositivo=str(self.monitor_critico.pk)),
+        )
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("dispositivo", formulario.errors)
+
+    def test_un_equipo_fuera_de_servicio_si_aparece_entre_mis_equipos(self):
+        # Lo contrario de la prueba anterior, y el limite del filtro: el equipo
+        # averiado es justamente el que alguien necesita reportar. Si algun dia
+        # el filtro se aprieta de mas, esto tiene que fallar.
+        self.monitor_critico.estado = EstadoDispositivo.FUERA_DE_SERVICIO
+        self.monitor_critico.save(update_fields=["estado"])
+
+        self.assertIn(
+            self.monitor_critico.pk,
+            {equipo.pk for equipo in equipos_a_cargo_de(self.auxiliar)},
+        )
+
+    def test_el_formulario_sin_equipo_ofrece_personas_desde_la_primera_carga(self):
+        # Sin area todavia elegida la lista no nace vacia: obligar a enviar el
+        # formulario una vez solo para descubrir que hay a quien elegir es de
+        # lo que devuelve a la gente al telefono.
+        ofrecidas = set(
+            PedirAyudaForm(usuario=self.auxiliar).fields["asignado_a"].queryset
+        )
+        self.assertIn(self.tecnico_biomedico, ofrecidas)
+        self.assertIn(self.tecnico_soporte, ofrecidas)
+        # Quien no es de ninguna de las tres areas no se ofrece nunca.
+        self.assertNotIn(self.auxiliar, ofrecidas)

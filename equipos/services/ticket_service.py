@@ -12,6 +12,7 @@ from django.utils import timezone
 from equipos.models import (
     CorrelativoTicket,
     Dispositivo,
+    EstadoDispositivo,
     MovimientoTicket,
     TicketMantenimiento,
 )
@@ -101,12 +102,20 @@ def equipos_a_cargo_de(user):
     Se filtra por el usuario y no por su area, de modo que entrar aqui nunca
     muestre un equipo ajeno: esta zona es una puerta aparte, no una version
     recortada del inventario.
+
+    Queda fuera lo dado de baja, y solo eso: la baja no cierra la asignacion,
+    asi que el aparato retirado seguiria figurando a nombre de alguien, y
+    pedirle mantenimiento abriria una orden -con su hoja firmada- por un
+    equipo que el hospital ya no tiene. Fuera de servicio, en mantenimiento y
+    repuesto pendiente si se muestran: el equipo averiado es justamente el que
+    alguien necesita reportar, y esconderlo lo devuelve al telefono.
     """
     if user is None or not user.is_authenticated:
         return Dispositivo.objects.none()
 
     return (
-        Dispositivo.objects.filter(
+        Dispositivo.objects.exclude(estado=EstadoDispositivo.DADO_DE_BAJA)
+        .filter(
             asignaciones__fecha_fin__isnull=True,
             asignaciones__responsable__usuario=user,
         )
