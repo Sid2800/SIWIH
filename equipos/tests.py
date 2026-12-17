@@ -4451,10 +4451,66 @@ class TicketMantenimientoTests(TestCase):
 
         ticket = self._ticket_de_prueba(asignado_a=self.tecnico_asignado)
         vista = self._vista_con_el_candado(exige_pertenencia_al_ticket)
-        for usuario in (self.tecnico_asignado, self.otro_tecnico, self.administrador):
+        for usuario in (self.tecnico_asignado, self.administrador):
             self.assertEqual(
                 vista(self._peticion_de(usuario), ticket_id=ticket.pk), "paso"
             )
+
+    def test_el_candado_de_actuar_no_deja_pasar_a_quien_solo_puede_reasignar(self):
+        # Actuar (aceptar) y reasignar son derechos de distinto tamano. Si un
+        # dia se funden en un candado, el mas holgado ganaria en toda ruta que
+        # lo lleve y esta prueba tiene que fallar.
+        from .decorators import (
+            exige_pertenencia_al_ticket,
+            exige_pertenencia_al_ticket_json,
+            exige_poder_reasignar_el_ticket,
+            exige_poder_reasignar_el_ticket_json,
+        )
+
+        ticket = self._ticket_de_prueba(asignado_a=self.tecnico_asignado)
+        peticion = self._peticion_de(self.otro_tecnico)
+
+        self.assertTrue(puede_reasignar_ticket(self.otro_tecnico, ticket))
+        self.assertFalse(puede_actuar_sobre_ticket(self.otro_tecnico, ticket))
+
+        estricto = self._vista_con_el_candado(exige_pertenencia_al_ticket)
+        self.assertEqual(estricto(peticion, ticket_id=ticket.pk).status_code, 302)
+        estricto_json = self._vista_con_el_candado(exige_pertenencia_al_ticket_json)
+        self.assertEqual(estricto_json(peticion, ticket_id=ticket.pk).status_code, 403)
+
+        holgado = self._vista_con_el_candado(exige_poder_reasignar_el_ticket)
+        self.assertEqual(holgado(peticion, ticket_id=ticket.pk), "paso")
+        holgado_json = self._vista_con_el_candado(exige_poder_reasignar_el_ticket_json)
+        self.assertEqual(holgado_json(peticion, ticket_id=ticket.pk), "paso")
+
+    def test_el_candado_de_reasignar_niega_al_de_otra_area(self):
+        from .decorators import (
+            exige_poder_reasignar_el_ticket,
+            exige_poder_reasignar_el_ticket_json,
+        )
+
+        ticket = self._ticket_de_prueba(asignado_a=self.tecnico_asignado)
+        peticion = self._peticion_de(self.tecnico_ajeno)
+        vista = self._vista_con_el_candado(exige_poder_reasignar_el_ticket)
+        self.assertEqual(vista(peticion, ticket_id=ticket.pk).status_code, 302)
+        vista = self._vista_con_el_candado(exige_poder_reasignar_el_ticket_json)
+        self.assertEqual(vista(peticion, ticket_id=ticket.pk).status_code, 403)
+
+    def test_el_candado_de_reasignar_tambien_falla_cerrado_sin_ticket_en_la_ruta(self):
+        from django.core.exceptions import ImproperlyConfigured
+
+        from .decorators import (
+            exige_poder_reasignar_el_ticket,
+            exige_poder_reasignar_el_ticket_json,
+        )
+
+        for decorador in (
+            exige_poder_reasignar_el_ticket,
+            exige_poder_reasignar_el_ticket_json,
+        ):
+            vista = self._vista_con_el_candado(decorador)
+            with self.assertRaises(ImproperlyConfigured):
+                vista(self._peticion_de(self.otro_tecnico), hoja_id=1)
 
     def test_el_decorador_deja_al_404_de_la_vista_un_ticket_inexistente(self):
         from .decorators import exige_pertenencia_al_ticket

@@ -157,15 +157,6 @@ def _ticket_de_la_url(kwargs):
     )
 
 
-def _puede_tocar_ticket(user, ticket):
-    # Entra quien puede actuar sobre el (el asignado) o reasignarlo (el
-    # area): la reasignacion es la valvula de quien no esta, asi que no
-    # puede quedar tras un candado mas estrecho que el de aceptar.
-    return puede_actuar_sobre_ticket(user, ticket) or puede_reasignar_ticket(
-        user, ticket
-    )
-
-
 def _exigir_pertenencia_a_la_visita(como_json=False):
     return _exigir_pertenencia(
         _visita_de_la_url,
@@ -239,17 +230,34 @@ exige_pedir_ayuda = _exigir(puede_pedir_ayuda)
 exige_pedir_ayuda_json = _exigir(puede_pedir_ayuda, como_json=True)
 exige_atender_tickets = _exigir(puede_atender_tickets)
 exige_atender_tickets_json = _exigir(puede_atender_tickets, como_json=True)
+# Dos candados y no uno: actuar (aceptar) es del asignado, reasignar es del
+# area entera porque el asignado puede no estar. Fundirlos haria que el mas
+# holgado ganara en toda ruta que lo lleve.
 exige_pertenencia_al_ticket = _exigir_pertenencia(
     _ticket_de_la_url,
     {"ticket_id"},
-    _puede_tocar_ticket,
-    "Ese encargo es de otra área.",
+    puede_actuar_sobre_ticket,
+    "Ese encargo es de otra persona.",
     como_json=False,
 )
 exige_pertenencia_al_ticket_json = _exigir_pertenencia(
     _ticket_de_la_url,
     {"ticket_id"},
-    _puede_tocar_ticket,
+    puede_actuar_sobre_ticket,
+    "Ese encargo es de otra persona.",
+    como_json=True,
+)
+exige_poder_reasignar_el_ticket = _exigir_pertenencia(
+    _ticket_de_la_url,
+    {"ticket_id"},
+    puede_reasignar_ticket,
+    "Ese encargo es de otra área.",
+    como_json=False,
+)
+exige_poder_reasignar_el_ticket_json = _exigir_pertenencia(
+    _ticket_de_la_url,
+    {"ticket_id"},
+    puede_reasignar_ticket,
     "Ese encargo es de otra área.",
     como_json=True,
 )
