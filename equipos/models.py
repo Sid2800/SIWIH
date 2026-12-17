@@ -191,6 +191,20 @@ class CategoriaEquipo(models.Model):
     nombre = models.CharField(max_length=100, unique=True)
     descripcion = models.CharField(max_length=250, blank=True)
     activo = models.BooleanField(default=True, db_index=True)
+    # Nullable a proposito: una categoria nueva nace sin clasificar y el
+    # sistema debe decirlo al pedir ayuda en vez de adivinar el destino.
+    area_responsable = models.ForeignKey(
+        "servicio.Unidad",
+        verbose_name="Área que atiende",
+        on_delete=models.PROTECT,
+        related_name="categorias_que_atiende",
+        null=True,
+        blank=True,
+        help_text=(
+            "Area a la que llegan los tickets de los equipos de esta "
+            "categoria. Sin area, el ticket no puede crearse."
+        ),
+    )
 
     class Meta:
         db_table = "equipo_categoria"

@@ -40,6 +40,7 @@ from .services.calendario_entries_service import (
 )
 from .services.area_service import area_de, areas_hermanas, grupo_de
 from .services.garantia_service import calcular_estado_garantia
+from .services.ticket_service import AREA_POR_CATEGORIA, area_que_atiende
 from .forms import (
     ColoresOrdenadosField,
     DispositivoCreateForm,
@@ -84,9 +85,9 @@ from .models import (
 )
 
 
-def _dispositivo_de_prueba(usuario):
+def _dispositivo_de_prueba(usuario, categoria="MEDICO"):
     """Equipo minimo, con lo justo para colgarle asignaciones y ordenes."""
-    categoria = CategoriaEquipo.objects.get(nombre="MEDICO")
+    categoria = CategoriaEquipo.objects.get(nombre=categoria)
     tecnologia = TecnologiaEquipo.objects.get(nombre="ELECTRONICO")
     tipo = TipoDispositivo.objects.create(
         nombre="EQUIPO DE PRUEBA %s" % usuario.pk,
@@ -4058,3 +4059,45 @@ class PlanEnElAltaTests(TestCase):
         formulario = DispositivoCreateForm(usuario=self.registrante)
         self.assertIn(hermano, formulario.fields["responsable_plan"].queryset)
 
+
+class AreaQueAtiendeTests(TestCase):
+    """El destino de un encargo sale de la categoria del equipo."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.usuario = User.objects.create_user("zz_area_atiende", password="x")
+        # La base de pruebas nace de migraciones y no trae las unidades de
+        # mantenimiento: se crean y se aplica el mismo mapa que siembra 0048.
+        for nombre in set(AREA_POR_CATEGORIA.values()):
+            unidad, _ = Unidad.objects.get_or_create(
+                nombre_unidad=nombre,
+                defaults={
+                    "nombre_corto_unidad": nombre[:3],
+                    "creado_por": cls.usuario,
+                    "modificado_por": cls.usuario,
+                },
+            )
+            CategoriaEquipo.objects.filter(
+                nombre__in=[c for c, u in AREA_POR_CATEGORIA.items() if u == nombre]
+            ).update(area_responsable=unidad)
+
+    def _dispositivo_de_prueba(self, categoria):
+        return _dispositivo_de_prueba(self.usuario, categoria=categoria)
+
+    def test_la_categoria_informatica_la_atiende_soporte_tecnologico(self):
+        dispositivo = self._dispositivo_de_prueba(categoria="INFORMATICA")
+        self.assertEqual(area_que_atiende(dispositivo).nombre_unidad, "SOPORTE TECNOLOGICO")
+
+    def test_la_categoria_medico_la_atiende_biomedico(self):
+        dispositivo = self._dispositivo_de_prueba(categoria="MEDICO")
+        self.assertEqual(area_que_atiende(dispositivo).nombre_unidad, "BIOMEDICO")
+
+    def test_mobiliario_clinico_lo_atiende_mantenimiento(self):
+        dispositivo = self._dispositivo_de_prueba(categoria="MOBILIARIO CLINICO")
+        self.assertEqual(area_que_atiende(dispositivo).nombre_unidad, "MANTENIMIENTO")
+
+    def test_una_categoria_sin_area_responsable_no_tiene_quien_la_atienda(self):
+        # Una categoria nueva que nadie clasifico.
+        CategoriaEquipo.objects.create(nombre="NUEVA")
+        dispositivo = self._dispositivo_de_prueba(categoria="NUEVA")
+        self.assertIsNone(area_que_atiende(dispositivo))
