@@ -5636,3 +5636,30 @@ class ZonaDelSolicitanteTests(TestCase):
         self.assertTrue(puede_atender_tickets(self.tecnico_biomedico))
         self.assertTrue(puede_editar_equipos(self.tecnico_biomedico))
         self.assertFalse(puede_editar_equipos(self.auxiliar))
+
+    # ---- La entrada a la cola --------------------------------------------
+
+    def test_el_inicio_del_modulo_lleva_a_la_cola_de_encargos(self):
+        # Una pantalla a la que nadie puede llegar no esta entregada: sin
+        # enlace, el tecnico tendria que escribir la URL.
+        self.client.force_login(self.tecnico_biomedico)
+
+        respuesta = self.client.get(reverse("inicio_equipos"))
+
+        self.assertContains(respuesta, reverse("cola_tickets_equipos"))
+
+    def test_quien_no_atiende_encargos_no_ve_la_entrada_a_la_cola(self):
+        from usuario.models import PerfilUnidad
+
+        # Un directivo ve el inventario pero no hace mantenimiento: el enlace
+        # lo llevaria a acceso_denegado.
+        directivo = User.objects.create_user("zz_zona_dir", password="x")
+        PerfilUnidad.objects.create(
+            usuario=directivo, servicio_unidad=self.eq, rol="directivo"
+        )
+        self.client.force_login(directivo)
+
+        respuesta = self.client.get(reverse("inicio_equipos"))
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertNotContains(respuesta, reverse("cola_tickets_equipos"))

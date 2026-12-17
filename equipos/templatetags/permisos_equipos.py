@@ -12,6 +12,7 @@ from django import template
 
 from equipos.permisos import (
     puede_administrar_catalogos_equipos,
+    puede_atender_tickets,
     puede_dar_baja_equipos,
     puede_editar_equipos,
     puede_visualizar_equipos,
@@ -38,3 +39,8 @@ def puede_administrar_catalogo_equipos(user):
 @register.filter
 def puede_dar_baja_equipo(user):
     return puede_dar_baja_equipos(user)
+
+
+@register.filter
+def puede_atender_encargos(user):
+    return puede_atender_tickets(user)
