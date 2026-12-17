@@ -17,6 +17,7 @@ from .models import (
     EquipoEnOrdenTrabajo,
     OrdenTrabajoMantenimiento,
     PlanMantenimiento,
+    TicketMantenimiento,
     VisitaPreventiva,
 )
 
@@ -26,9 +27,13 @@ from .permisos import (
     puede_actuar_sobre_dispositivo,
     puede_actuar_sobre_orden,
     puede_actuar_sobre_plan,
+    puede_actuar_sobre_ticket,
+    puede_atender_tickets,
+    puede_pedir_ayuda,
     puede_actuar_sobre_visita,
     puede_dar_baja_equipos,
     puede_editar_equipos,
+    puede_reasignar_ticket,
     puede_usar_formularios_equipos,
     puede_visualizar_equipos,
 )
@@ -144,6 +149,23 @@ def _orden_de_la_url(kwargs):
     return linea.orden if linea else None
 
 
+def _ticket_de_la_url(kwargs):
+    return (
+        TicketMantenimiento.objects.select_related("area_destino")
+        .filter(pk=kwargs["ticket_id"])
+        .first()
+    )
+
+
+def _puede_tocar_ticket(user, ticket):
+    # Entra quien puede actuar sobre el (el asignado) o reasignarlo (el
+    # area): la reasignacion es la valvula de quien no esta, asi que no
+    # puede quedar tras un candado mas estrecho que el de aceptar.
+    return puede_actuar_sobre_ticket(user, ticket) or puede_reasignar_ticket(
+        user, ticket
+    )
+
+
 def _exigir_pertenencia_a_la_visita(como_json=False):
     return _exigir_pertenencia(
         _visita_de_la_url,
@@ -209,4 +231,25 @@ exige_pertenencia_al_dispositivo = _exigir_pertenencia(
     puede_actuar_sobre_dispositivo,
     "Ese equipo es de otra área.",
     como_json=False,
+)
+
+# La zona del solicitante y la cola de encargos. Pedir ayuda no pasa por el
+# permiso del modulo: es lo que impide que una solicitud abra el inventario.
+exige_pedir_ayuda = _exigir(puede_pedir_ayuda)
+exige_pedir_ayuda_json = _exigir(puede_pedir_ayuda, como_json=True)
+exige_atender_tickets = _exigir(puede_atender_tickets)
+exige_atender_tickets_json = _exigir(puede_atender_tickets, como_json=True)
+exige_pertenencia_al_ticket = _exigir_pertenencia(
+    _ticket_de_la_url,
+    {"ticket_id"},
+    _puede_tocar_ticket,
+    "Ese encargo es de otra área.",
+    como_json=False,
+)
+exige_pertenencia_al_ticket_json = _exigir_pertenencia(
+    _ticket_de_la_url,
+    {"ticket_id"},
+    _puede_tocar_ticket,
+    "Ese encargo es de otra área.",
+    como_json=True,
 )

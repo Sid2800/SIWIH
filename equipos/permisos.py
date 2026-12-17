@@ -196,3 +196,54 @@ def puede_actuar_sobre_orden(user, orden):
     return orden.equipos.filter(
         dispositivo__area__nombre_unidad__in=areas
     ).exists()
+
+
+def puede_pedir_ayuda(user):
+    """Entrar a la zona del solicitante: basta con haber iniciado sesion.
+
+    No se pide rol, ni unidad, ni Empleado enlazado. Quien no tiene equipos a
+    cargo entra igual y ve la zona vacia con el boton suelto, porque aun puede
+    reportar un aparato que no esta registrado; negarle la entrada lo devuelve
+    al telefono, que es lo que esta funcion existe para quitar. Esto tampoco
+    abre el inventario: ese sigue detras de puede_visualizar_equipos.
+    """
+    return bool(user and user.is_authenticated)
+
+
+def puede_atender_tickets(user):
+    """Ver la cola de encargos y aceptarlos: es el oficio de mantenimiento.
+
+    Es el mismo permiso que programar y levantar ordenes, con otro nombre para
+    que las vistas de la cola no dependan del de mantenimiento y puedan
+    separarse si algun dia dejan de coincidir.
+    """
+    return puede_gestionar_mantenimiento_equipos(user)
+
+
+def puede_actuar_sobre_ticket(user, ticket):
+    """Aceptar o trabajar un ticket: el asignado, o quien ve todas las areas.
+
+    Quien lo pidio eligio a una persona; que otro del area lo acepte seria
+    quitarle el encargo en silencio. Para eso esta la reasignacion. El
+    anonimo se descarta antes de comparar ids: su pk es None y no debe poder
+    igualar a nadie.
+    """
+    if not user or not user.is_authenticated:
+        return False
+
+    return ticket.asignado_a_id == user.pk or puede_ver_todas_las_areas(user)
+
+
+def puede_reasignar_ticket(user, ticket):
+    """Pasar el ticket a otra persona: cualquiera del area destino o sus hermanas.
+
+    Es la valvula del diseno: el solicitante elige a quien le pide ayuda, pero
+    en mantenimiento rotan y la persona elegida puede no estar. Si solo el
+    asignado pudiera moverlo, el ticket quedaria atascado justo cuando esa
+    persona no esta. Se compara con el area destino del ticket y no con la del
+    equipo, porque el equipo puede ser un texto libre sin area.
+    """
+    if not user or not user.is_authenticated:
+        return False
+
+    return _area_es_de_su_grupo(user, ticket.area_destino)

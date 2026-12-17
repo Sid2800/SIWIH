@@ -12,7 +12,7 @@ import importlib
 import json
 from unittest import mock
 
-from django.contrib.auth.models import User
+from django.contrib.auth.models import AnonymousUser, User
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
 from django.db.models import QuerySet
@@ -46,6 +46,13 @@ from .services.area_service import (
     area_de,
     areas_hermanas,
     grupo_de,
+)
+from .permisos import (
+    puede_actuar_sobre_ticket,
+    puede_atender_tickets,
+    puede_pedir_ayuda,
+    puede_reasignar_ticket,
+    puede_visualizar_equipos,
 )
 from .services.garantia_service import calcular_estado_garantia
 from .services.ticket_service import (
@@ -4167,6 +4174,40 @@ class TicketMantenimientoTests(TestCase):
         )
         cls.dispositivo = _dispositivo_de_prueba(cls.usuario)
 
+        # Quienes intervienen en los permisos del ticket. El auxiliar y el
+        # suelto no tienen perfil alguno: son quienes piden ayuda.
+        from usuario.models import PerfilUnidad
+
+        def unidad(nombre, corto):
+            return Unidad.objects.get_or_create(
+                nombre_unidad=nombre,
+                defaults={
+                    "nombre_corto_unidad": corto,
+                    "creado_por": cls.usuario,
+                    "modificado_por": cls.usuario,
+                },
+            )[0]
+
+        cls.eq = Unidad.objects.filter(nombre_corto_unidad="EQ").first() or unidad(
+            "EQUIPOS", "EQ"
+        )
+        cls.u_mant = unidad("MANTENIMIENTO", "MAN")
+        cls.u_soporte = unidad("SOPORTE TECNOLOGICO", "ST")
+
+        def tecnico(nombre, rol, area):
+            u = User.objects.create_user(nombre, password="x")
+            PerfilUnidad.objects.create(usuario=u, servicio_unidad=cls.eq, rol=rol)
+            PerfilUnidad.objects.create(usuario=u, servicio_unidad=area, rol=rol)
+            return u
+
+        cls.auxiliar = User.objects.create_user("zz_tk_auxiliar", password="x")
+        cls.usuario_suelto = User.objects.create_user("zz_tk_suelto", password="x")
+        cls.tecnico_asignado = tecnico("zz_tk_asignado", "digitador", cls.area)
+        cls.otro_tecnico = tecnico("zz_tk_otro", "digitador", cls.area)
+        cls.hermano_de_area = tecnico("zz_tk_hermano", "digitador", cls.u_mant)
+        cls.tecnico_ajeno = tecnico("zz_tk_ajeno", "digitador", cls.u_soporte)
+        cls.administrador = tecnico("zz_tk_admin", "admin", cls.area)
+
     def _armar_ticket(self, **cambios):
         datos = {
             "dispositivo": self.dispositivo,
@@ -4302,3 +4343,143 @@ class TicketMantenimientoTests(TestCase):
             [("Ana", "Beto"), ("Beto", "Carla")],
         )
         self.assertEqual([m.hecho_por for m in lineas], [ana, beto])
+
+    # ---- Quien puede que ----------------------------------------------
+
+    def test_un_empleado_cualquiera_puede_pedir_ayuda(self):
+        self.assertTrue(puede_pedir_ayuda(self.auxiliar))  # sin perfil en EQ
+
+    def test_un_usuario_sin_empleado_tambien_puede_pedir_ayuda(self):
+        self.assertTrue(puede_pedir_ayuda(self.usuario_suelto))
+
+    def test_un_anonimo_no_puede_pedir_ayuda(self):
+        self.assertFalse(puede_pedir_ayuda(AnonymousUser()))
+
+    def test_pedir_ayuda_no_abre_el_inventario(self):
+        # El anti objetivo: el mismo usuario que puede pedir no ve el listado.
+        self.assertTrue(puede_pedir_ayuda(self.auxiliar))
+        self.assertFalse(puede_visualizar_equipos(self.auxiliar))
+
+    def test_atender_tickets_es_el_permiso_de_mantenimiento(self):
+        self.assertTrue(puede_atender_tickets(self.tecnico_asignado))
+        self.assertFalse(puede_atender_tickets(self.auxiliar))
+        self.assertFalse(puede_atender_tickets(AnonymousUser()))
+
+    def test_solo_el_asignado_actua_sobre_el_ticket(self):
+        ticket = self._ticket_de_prueba(asignado_a=self.tecnico_asignado)
+        self.assertTrue(puede_actuar_sobre_ticket(self.tecnico_asignado, ticket))
+        self.assertFalse(puede_actuar_sobre_ticket(self.otro_tecnico, ticket))
+        self.assertFalse(puede_actuar_sobre_ticket(self.auxiliar, ticket))
+
+    def test_quien_ve_todas_las_areas_actua_sobre_cualquier_ticket(self):
+        ticket = self._ticket_de_prueba(asignado_a=self.tecnico_asignado)
+        self.assertTrue(puede_actuar_sobre_ticket(self.administrador, ticket))
+
+    def test_un_anonimo_no_actua_ni_reasigna(self):
+        # Un anonimo tiene pk None: ningun cruce de ids debe igualarlo a nadie.
+        ticket = self._ticket_de_prueba(asignado_a=self.tecnico_asignado)
+        self.assertFalse(puede_actuar_sobre_ticket(AnonymousUser(), ticket))
+        self.assertFalse(puede_reasignar_ticket(AnonymousUser(), ticket))
+
+    def test_otro_del_area_no_acepta_pero_si_reasigna(self):
+        ticket = self._ticket_de_prueba(asignado_a=self.tecnico_asignado)
+        self.assertFalse(puede_actuar_sobre_ticket(self.otro_tecnico, ticket))
+        self.assertTrue(puede_reasignar_ticket(self.otro_tecnico, ticket))
+
+    def test_reasigna_quien_es_de_un_area_hermana(self):
+        # BIOMEDICO y MANTENIMIENTO numeran juntas.
+        ticket = self._ticket_de_prueba(asignado_a=self.tecnico_asignado)
+        self.assertTrue(puede_reasignar_ticket(self.hermano_de_area, ticket))
+
+    def test_quien_es_de_otra_area_no_reasigna(self):
+        ticket = self._ticket_de_prueba(asignado_a=self.tecnico_asignado)
+        self.assertFalse(puede_reasignar_ticket(self.tecnico_ajeno, ticket))
+        self.assertFalse(puede_reasignar_ticket(self.auxiliar, ticket))
+
+    def test_quien_ve_todas_las_areas_reasigna(self):
+        ticket = self._ticket_de_prueba(asignado_a=self.tecnico_asignado)
+        self.assertTrue(puede_reasignar_ticket(self.administrador, ticket))
+
+    def _vista_con_el_candado(self, decorador):
+        @decorador
+        def vista(request, **kwargs):
+            return "paso"
+
+        return vista
+
+    def _peticion_de(self, usuario):
+        from django.test import RequestFactory
+
+        peticion = RequestFactory().get("/")
+        peticion.user = usuario
+        return peticion
+
+    def test_el_decorador_falla_cerrado_si_la_ruta_no_trae_el_ticket(self):
+        from django.core.exceptions import ImproperlyConfigured
+
+        from .decorators import (
+            exige_pertenencia_al_ticket,
+            exige_pertenencia_al_ticket_json,
+        )
+
+        for decorador in (exige_pertenencia_al_ticket, exige_pertenencia_al_ticket_json):
+            vista = self._vista_con_el_candado(decorador)
+            with self.assertRaises(ImproperlyConfigured):
+                vista(self._peticion_de(self.tecnico_asignado), hoja_id=1)
+
+    def test_el_decorador_niega_al_que_no_es_del_area(self):
+        from .decorators import (
+            exige_pertenencia_al_ticket,
+            exige_pertenencia_al_ticket_json,
+        )
+
+        ticket = self._ticket_de_prueba(asignado_a=self.tecnico_asignado)
+        peticion = self._peticion_de(self.tecnico_ajeno)
+
+        respuesta = self._vista_con_el_candado(exige_pertenencia_al_ticket)(
+            peticion, ticket_id=ticket.pk
+        )
+        self.assertEqual(respuesta.status_code, 302)
+
+        respuesta = self._vista_con_el_candado(exige_pertenencia_al_ticket_json)(
+            peticion, ticket_id=ticket.pk
+        )
+        self.assertEqual(respuesta.status_code, 403)
+
+    def test_el_decorador_deja_pasar_al_del_area_y_al_asignado(self):
+        from .decorators import exige_pertenencia_al_ticket
+
+        ticket = self._ticket_de_prueba(asignado_a=self.tecnico_asignado)
+        vista = self._vista_con_el_candado(exige_pertenencia_al_ticket)
+        for usuario in (self.tecnico_asignado, self.otro_tecnico, self.administrador):
+            self.assertEqual(
+                vista(self._peticion_de(usuario), ticket_id=ticket.pk), "paso"
+            )
+
+    def test_el_decorador_deja_al_404_de_la_vista_un_ticket_inexistente(self):
+        from .decorators import exige_pertenencia_al_ticket
+
+        vista = self._vista_con_el_candado(exige_pertenencia_al_ticket)
+        self.assertEqual(
+            vista(self._peticion_de(self.tecnico_ajeno), ticket_id=999999), "paso"
+        )
+
+    def test_exige_pedir_ayuda_deja_entrar_al_auxiliar_y_no_al_anonimo(self):
+        from .decorators import exige_pedir_ayuda
+
+        vista = self._vista_con_el_candado(exige_pedir_ayuda)
+        self.assertEqual(vista(self._peticion_de(self.auxiliar)), "paso")
+        self.assertEqual(vista(self._peticion_de(AnonymousUser())).status_code, 302)
+
+    def test_exige_atender_tickets_cierra_la_cola_al_auxiliar(self):
+        from .decorators import exige_atender_tickets, exige_atender_tickets_json
+
+        peticion = self._peticion_de(self.auxiliar)
+        self.assertEqual(
+            self._vista_con_el_candado(exige_atender_tickets)(peticion).status_code,
+            302,
+        )
+        self.assertEqual(
+            self._vista_con_el_candado(exige_atender_tickets_json)(peticion).status_code,
+            403,
+        )
