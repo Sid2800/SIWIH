@@ -17,9 +17,6 @@ AREA_POR_CATEGORIA = {
     "MOBILIARIO CLINICO": "MANTENIMIENTO",
 }
 
-AREAS_DE_MANTENIMIENTO = tuple(dict.fromkeys(AREA_POR_CATEGORIA.values()))
-
-
 def area_que_atiende(dispositivo):
     """Unidad que da servicio al equipo, o None si nadie lo ha definido.
 

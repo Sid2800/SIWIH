@@ -8,6 +8,7 @@ los decoradores.
 """
 
 import datetime
+import importlib
 import json
 
 from django.contrib.auth.models import User
@@ -4101,3 +4102,11 @@ class AreaQueAtiendeTests(TestCase):
         CategoriaEquipo.objects.create(nombre="NUEVA")
         dispositivo = self._dispositivo_de_prueba(categoria="NUEVA")
         self.assertIsNone(area_que_atiende(dispositivo))
+
+    def test_el_mapa_de_la_migracion_y_el_del_servicio_no_se_separan(self):
+        # La migracion guarda su propia copia congelada del mapa; esta
+        # prueba avisa si una se corrige y la otra no.
+        migracion_0048 = importlib.import_module(
+            "equipos.migrations.0048_area_responsable_de_la_categoria"
+        )
+        self.assertEqual(migracion_0048.AREA_POR_CATEGORIA, AREA_POR_CATEGORIA)
