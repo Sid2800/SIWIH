@@ -1,23 +1,36 @@
 """Reglas de los tickets de mantenimiento y soporte.
 
-Por ahora el ruteo (a que area va un encargo segun el equipo), la numeracion,
-los equipos que una persona tiene a cargo y el alta del ticket. Las
-transiciones y el enganche a la orden de trabajo llegan en las tareas
-siguientes de este mismo modulo.
+El ruteo (a que area va un encargo segun el equipo), la numeracion, los
+equipos que una persona tiene a cargo, el alta del ticket, la cola de quien
+atiende y el paso que convierte un encargo en trabajo: aceptarlo, que abre la
+orden o la engancha a una ya abierta de la misma salida.
 """
+
+import datetime
 
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
 from equipos.models import (
+    ClaseMantenimiento,
     CorrelativoTicket,
+    CriticidadDispositivo,
     Dispositivo,
+    EquipoEnOrdenTrabajo,
     EstadoDispositivo,
+    EstadoOrdenTrabajo,
     EstadoTicket,
     MovimientoTicket,
+    OrdenTrabajoMantenimiento,
     TicketMantenimiento,
+    TipoMovimientoTicket,
 )
+from equipos.permisos import areas_visibles, puede_actuar_sobre_ticket
+
+# Cuanto puede separar a dos encargos para seguir siendo la misma salida. El
+# diseno lo fija en una hora: mas alla, el tecnico ya bajo, firmo y volvio.
+VENTANA_MISMA_SALIDA = datetime.timedelta(hours=1)
 
 # Correspondencia que siembra la migracion 0048. Es solo el punto de partida:
 # la verdad vive en `CategoriaEquipo.area_responsable`, que se corrige desde el
@@ -231,3 +244,263 @@ def turno_de(ticket):
     )
 
     return {"delante": delante, "atendiendo": atendiendo}
+
+
+def cola_de(user):
+    """La cola de quien atiende, en tres bloques: suyos, del area, sin clasificar.
+
+    Devuelve `{"mios": QuerySet, "del_area": QuerySet, "sin_clasificar": QuerySet}`.
+
+    Los bloques no se solapan: un encargo aparece en uno y solo en uno. Los
+    sin clasificar van aparte y arriba porque necesitan triage antes de poder
+    ordenarse -no hay con que compararlos- y repartirlos entre los otros dos
+    bloques los dejaria al fondo de ambos, que es como se quedan sin atender.
+    Es el mismo criterio con que `turno_de` los cuenta delante.
+
+    Lo asignado a la persona se muestra aunque sea de otra area: a quien le
+    quitaron el perfil del area le seguiria tocando responder por lo que ya
+    tiene encargado. Lo del area se acota a su grupo de areas, y quien ve
+    todas las areas no recibe ese filtro.
+    """
+    if user is None or not user.is_authenticated:
+        return {
+            "mios": TicketMantenimiento.objects.none(),
+            "del_area": TicketMantenimiento.objects.none(),
+            "sin_clasificar": TicketMantenimiento.objects.none(),
+        }
+
+    areas = areas_visibles(user)
+
+    visibles = TicketMantenimiento.objects.filter(estado=EstadoTicket.PEDIDO)
+
+    if areas is not None:
+        # Quien ve todas las areas no lleva filtro. No se escribe como un
+        # `Q()` vacio dentro del OR porque Django lo absorbe: `Q(x) | Q()` se
+        # reduce a `Q(x)`, y el que lo ve todo acabaria viendo solo lo suyo.
+        visibles = visibles.filter(
+            Q(asignado_a=user) | Q(area_destino__nombre_unidad__in=areas)
+        )
+
+    visibles = (
+        visibles.select_related(
+            "dispositivo__tipo",
+            "dispositivo__marca",
+            "area_destino",
+            "asignado_a",
+            "solicitante",
+        )
+        # Primero lo mas critico y, dentro de la misma criticidad, por numero.
+        # El anio va antes que el correlativo porque la serie reinicia cada
+        # enero: el 00009 de diciembre pasado va antes que el 00001 de hoy.
+        .order_by("-criticidad", "anio", "correlativo")
+    )
+
+    clasificados = visibles.filter(criticidad__isnull=False)
+
+    return {
+        "mios": clasificados.filter(asignado_a=user),
+        "del_area": clasificados.exclude(asignado_a=user),
+        "sin_clasificar": visibles.filter(criticidad__isnull=True),
+    }
+
+
+def _asignacion_abierta(dispositivo):
+    """La asignacion viva del equipo, que es la que dice donde esta."""
+    return (
+        dispositivo.asignaciones.filter(fecha_fin__isnull=True)
+        .select_related("ubicacion", "ubicacion_fisica")
+        .first()
+    )
+
+
+def ordenes_enganchables(ticket):
+    """Las ordenes abiertas que podrian ser la misma salida que este encargo.
+
+    Misma salida es: mismo tipo de equipo, misma ubicacion de donde se pidio y
+    dentro de la misma hora. La ubicacion se lee de la asignacion abierta del
+    equipo -la sala donde se carga el aparato-, que es lo que hace de dos
+    reparaciones un solo viaje; el equipo sin asignacion abierta no propone
+    nada, porque adivinar de donde salio engancharia hojas de dos salidas
+    distintas.
+
+    Propone, no decide. El tecnico es quien sabe si de verdad fue una sola
+    salida, y `aceptar_ticket` acepta cualquier orden abierta del mismo tipo
+    aunque no este en esta lista: una hoja mal enganchada obliga a partir un
+    papel que quiza ya esta firmado.
+    """
+    if ticket.dispositivo_id is None:
+        return OrdenTrabajoMantenimiento.objects.none()
+
+    abierta = _asignacion_abierta(ticket.dispositivo)
+
+    if abierta is None or abierta.ubicacion_id is None:
+        return OrdenTrabajoMantenimiento.objects.none()
+
+    desde = ticket.fecha_creado - VENTANA_MISMA_SALIDA
+    hasta = ticket.fecha_creado + VENTANA_MISMA_SALIDA
+
+    return (
+        OrdenTrabajoMantenimiento.objects.filter(
+            estado=EstadoOrdenTrabajo.ABIERTA,
+            tipo_id=ticket.dispositivo.tipo_id,
+            tickets__fecha_creado__gte=desde,
+            tickets__fecha_creado__lte=hasta,
+            tickets__dispositivo__asignaciones__fecha_fin__isnull=True,
+            tickets__dispositivo__asignaciones__ubicacion_id=abierta.ubicacion_id,
+        )
+        .select_related("tipo", "operario")
+        .distinct()
+        .order_by("-id")
+    )
+
+
+def aceptar_ticket(ticket, usuario, criticidad=None, orden=None):
+    """Toma el encargo y lo convierte en trabajo: abre la orden o la engancha.
+
+    Es el gozne de todo el modulo, y por eso va entero dentro de una
+    transaccion: si algo falla a mitad, el encargo no puede quedar aceptado
+    sin hoja ni la hoja abierta sin encargo.
+
+    Dos cosas se exigen antes de tocar nada, con mensajes distintos porque se
+    resuelven de forma distinta: sin criticidad no hay como ordenar la cola y
+    la pone quien acepta, que es quien puede juzgar cuanto urge; sin equipo
+    registrado no hay a que aparato referirse, y la vista manda a darlo de
+    alta antes de volver.
+
+    La orden que se reciba se acepta mientras sea del mismo tipo de equipo,
+    este o no entre las propuestas: el tecnico es quien sabe si fue la misma
+    salida. De otro tipo se rechaza siempre, porque la lista de actividades de
+    la hoja es comun a todos sus equipos y mezclar tipos dejaria la orden
+    diciendo que a un glucometro se le hizo lo de un autoclave.
+    """
+    if ticket.criticidad is None and criticidad is None:
+        raise ValueError(
+            "Este encargo todavía no tiene criticidad: hay que ponerle la "
+            "criticidad antes de aceptarlo."
+        )
+
+    if ticket.dispositivo_id is None:
+        raise ValueError(
+            "El equipo de este encargo no está registrado en el inventario: "
+            "regístrelo antes de aceptar, porque la orden de trabajo nombra "
+            "un equipo y no un texto."
+        )
+
+    dispositivo = ticket.dispositivo
+
+    if orden is not None and orden.tipo_id != dispositivo.tipo_id:
+        raise ValueError(
+            f"Esa orden es de {orden.tipo.nombre} y este equipo es "
+            f"{dispositivo.tipo.nombre}: no se engancha a una orden de otro "
+            "tipo de equipo, porque una hoja no mezcla tipos."
+        )
+
+    criticidad_anterior = ticket.criticidad
+
+    with transaction.atomic():
+        if orden is None:
+            orden = OrdenTrabajoMantenimiento(
+                tipo=dispositivo.tipo,
+                # Correctivo: el encargo nace de una falla que alguien
+                # reporto, no de una visita programada.
+                clase=ClaseMantenimiento.CORRECTIVO,
+                operario=usuario,
+                # El origen, la fecha y el nombre de quien pidio se copian del
+                # encargo: la orden exige el nombre cuando el origen es PAPEL,
+                # y la fecha en que se pidio no es la fecha en que se digito.
+                origen=ticket.origen,
+                fecha_solicitud=ticket.fecha_solicitud,
+                solicitado_por=ticket.solicitado_por,
+                observaciones=ticket.problema,
+                creado_por=usuario,
+            )
+            orden.save()
+
+        # El ambiente queda escrito en la fila: si manana trasladan el equipo,
+        # la hoja firmada tiene que seguir diciendo donde se atendio.
+        EquipoEnOrdenTrabajo.objects.get_or_create(
+            orden=orden,
+            dispositivo=dispositivo,
+            defaults={"ambiente": _ambiente_de(dispositivo)},
+        )
+
+        if criticidad is not None:
+            ticket.criticidad = criticidad
+
+        estado_anterior = ticket.get_estado_display()
+        ticket.estado = EstadoTicket.ACEPTADO
+        ticket.orden = orden
+        # Lo unico que permite decir cual fue el ultimo turno tomado del area:
+        # el numero del ticket no lo dice, porque se acepta por criticidad.
+        ticket.fecha_aceptado = timezone.now()
+        ticket.save()
+
+        anotar_movimiento(
+            ticket,
+            TipoMovimientoTicket.ESTADO,
+            estado_anterior,
+            ticket.get_estado_display(),
+            usuario,
+            motivo=f"Se abrió la orden {orden.numero_orden}.",
+        )
+
+        if ticket.criticidad != criticidad_anterior:
+            anotar_movimiento(
+                ticket,
+                TipoMovimientoTicket.CRITICIDAD,
+                _etiqueta_de_criticidad(criticidad_anterior),
+                _etiqueta_de_criticidad(ticket.criticidad),
+                usuario,
+            )
+
+    return orden
+
+
+def _etiqueta_de_criticidad(valor):
+    """Como se lee una criticidad en la bitacora; "Sin clasificar" si no hay.
+
+    La bitacora guarda la etiqueta y no el numero, para que la linea siga
+    diciendo lo mismo aunque despues se renombre una criticidad.
+    """
+    if valor is None:
+        return "Sin clasificar"
+
+    return CriticidadDispositivo(valor).label
+
+
+def _ambiente_de(dispositivo):
+    """Donde esta el equipo ahora mismo, para escribirlo en la fila de la hoja."""
+    abierta = _asignacion_abierta(dispositivo)
+
+    donde = getattr(abierta, "ubicacion_fisica", None) or getattr(
+        abierta, "ubicacion", None
+    )
+
+    return str(donde)[:120] if donde else ""
+
+
+def enlazar_equipo_al_ticket(ticket_id, dispositivo, usuario):
+    """Cierra la vuelta del alta: engancha el equipo recien registrado al encargo.
+
+    Devuelve el ticket ya enlazado, o None si no corresponde hacerlo. El id
+    viaja en la sesion de quien fue a registrar, pero se vuelve a preguntar
+    por el permiso aqui: quien registra no tiene por que ser el asignado, y
+    una sesion no es una autorizacion. Tampoco se toca un encargo que ya no
+    espera ni uno que ya tiene equipo, para no reescribir lo hecho.
+    """
+    ticket = (
+        TicketMantenimiento.objects.select_related("area_destino")
+        .filter(pk=ticket_id, estado=EstadoTicket.PEDIDO, dispositivo__isnull=True)
+        .first()
+    )
+
+    if ticket is None or not puede_actuar_sobre_ticket(usuario, ticket):
+        return None
+
+    ticket.dispositivo = dispositivo
+    # El nombre escrito a mano deja de tener sentido -y el modelo no admite
+    # los dos- en cuanto el aparato existe en el inventario.
+    ticket.equipo_descrito = ""
+    ticket.save()
+
+    return ticket

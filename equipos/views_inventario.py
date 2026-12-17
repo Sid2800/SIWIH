@@ -34,6 +34,8 @@ from .permisos import (
 from .services.area_service import AREAS_DE_MANTENIMIENTO, unidad_de
 from .services.calendario_service import crear_plan
 from .services.garantia_service import calcular_estado_garantia
+from .services.ticket_service import enlazar_equipo_al_ticket
+from .views_tickets import TICKET_PENDIENTE
 from .view_helpers import (
     _obtener_asignacion_actual,
     _obtener_baja_dispositivo,
@@ -47,6 +49,54 @@ from .view_constants import (
     CSS_ESTADO_GARANTIA,
     ETIQUETAS_ESTADO_DISPOSITIVO,
 )
+
+
+def _precarga_del_encargo(request):
+    """Lo que el solicitante escribio del equipo, para no teclearlo otra vez.
+
+    El nombre escrito a mano no es un campo del inventario -el equipo se
+    arma de catalogos-, asi que va a observaciones, que es donde se puede
+    leer. El numero pegado al aparato si tiene donde ir: como ficha cuando
+    viene en el formato de ficha (solo digitos, con o sin F/) y como
+    inventario de bienes nacionales en cualquier otro caso, que es lo unico
+    que se puede afirmar sin inventar.
+    """
+    descrito = (request.GET.get("equipo_descrito") or "").strip()
+    numero = (request.GET.get("ficha_o_inventario") or "").strip()
+
+    if not descrito and not numero:
+        return None
+
+    inicial = {}
+
+    if descrito:
+        inicial["observaciones"] = f"Reportado por el solicitante como: {descrito}."
+
+    if numero:
+        solo_numero = numero[2:].strip() if numero.upper().startswith("F/") else numero
+
+        if solo_numero.isdigit():
+            inicial["inventario_numero_ficha"] = f"F/{solo_numero}"
+        else:
+            inicial["inventario_bienes_nacionales"] = numero
+
+    return inicial
+
+
+def _cerrar_la_vuelta_del_encargo(request, dispositivo):
+    """Engancha el equipo recien registrado al encargo que esperaba, si lo hay.
+
+    El id viaja en la sesion y se saca siempre, haya enlace o no: un encargo
+    olvidado ahi reapareceria en el proximo alta y enlazaria el equipo
+    equivocado. Quien decide si corresponde enlazarlo es el servicio, que
+    vuelve a preguntar por el permiso.
+    """
+    ticket_id = request.session.pop(TICKET_PENDIENTE, None)
+
+    if not ticket_id:
+        return None
+
+    return enlazar_equipo_al_ticket(ticket_id, dispositivo, request.user)
 
 
 CAMPOS_UNICOS_DISPOSITIVO = {
@@ -115,6 +165,7 @@ def registrar_dispositivo(request):
         request.POST or None,
         request.FILES or None,
         usuario=request.user,
+        initial=_precarga_del_encargo(request),
     )
 
     if (
@@ -189,6 +240,20 @@ def registrar_dispositivo(request):
                 request,
                 f"Equipo {dispositivo.codigo} registrado correctamente.",
             )
+
+            # Si se vino desde un encargo cuyo equipo no estaba registrado, se
+            # vuelve a el con el equipo ya enlazado: ese es el camino de ida y
+            # vuelta, y dejar al tecnico en la ficha del equipo lo obligaria a
+            # buscar otra vez su encargo.
+            ticket = _cerrar_la_vuelta_del_encargo(request, dispositivo)
+
+            if ticket is not None:
+                messages.info(
+                    request,
+                    f"El equipo quedó enlazado al encargo {ticket.numero_ticket}.",
+                )
+                return redirect("detalle_ticket_equipos", ticket_id=ticket.pk)
+
             return redirect(
                 "detalle_dispositivo_equipos",
                 dispositivo_id=dispositivo.id,

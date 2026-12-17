@@ -1,20 +1,40 @@
-# La zona del solicitante: los equipos que alguien tiene a cargo, los encargos
-# que ha pedido y el formulario con que los pide.
+# Los dos lados del mostrador de los encargos: la zona del solicitante (sus
+# equipos, sus encargos y el formulario con que los pide) y la cola de quien
+# atiende (lo que le toca, aceptarlo y con ello abrir la orden de trabajo).
 #
-# Es una puerta aparte y no una version recortada del inventario. Un auxiliar
-# que entra a reportar una computadora rota no ve -ni puede llegar a- el
-# inventario del hospital: estas vistas piden `exige_pedir_ayuda`, que solo
-# comprueba que haya iniciado sesion, y por eso no pueden mostrar nada que el
-# permiso del modulo protege.
+# La zona del solicitante es una puerta aparte y no una version recortada del
+# inventario. Un auxiliar que entra a reportar una computadora rota no ve -ni
+# puede llegar a- el inventario del hospital: sus vistas piden
+# `exige_pedir_ayuda`, que solo comprueba que haya iniciado sesion, y por eso
+# no pueden mostrar nada que el permiso del modulo protege.
+#
+# La cola es lo contrario: pide `exige_atender_tickets`, y donde hay un objeto
+# de por medio ese permiso va ENCIMA del candado de pertenencia. El de
+# pertenencia deja pasar el objeto que no existe para que la vista responda su
+# 404, de modo que por si solo no comprueba nada, ni siquiera que haya sesion.
 
+
+from urllib.parse import urlencode
 
 from django.contrib import messages
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 
-from .decorators import exige_pedir_ayuda
-from .forms import PedirAyudaForm
+from .decorators import (
+    exige_atender_tickets,
+    exige_pedir_ayuda,
+    exige_pertenencia_al_ticket,
+)
+from .forms import AceptarTicketForm, PedirAyudaForm
 from .models import EstadoTicket, TicketMantenimiento
-from .services.ticket_service import crear_ticket, equipos_a_cargo_de, turno_de
+from .permisos import puede_actuar_sobre_ticket, puede_editar_equipos
+from .services.ticket_service import (
+    aceptar_ticket,
+    cola_de,
+    crear_ticket,
+    equipos_a_cargo_de,
+    turno_de,
+)
 from .view_helpers import registrar_errores_vista
 
 
@@ -113,3 +133,186 @@ def pedir_ayuda(request):
         "equipos/pedir_ayuda_equipos.html",
         {"formulario": formulario},
     )
+
+
+# Donde viaja el encargo mientras su dueno va a registrar el equipo. Va en la
+# sesion y no en la URL del alta porque el alta no es una pantalla del
+# encargo: se entra, se registra y se vuelve. Aun asi no autoriza nada: al
+# volver se pregunta otra vez por el permiso (ver `enlazar_equipo_al_ticket`).
+TICKET_PENDIENTE = "equipos_ticket_pendiente"
+
+
+@exige_atender_tickets
+@registrar_errores_vista("Error al abrir la cola de encargos")
+def cola_tickets(request):
+    """Lo que le toca atender a quien entra, en tres bloques.
+
+    Los sin clasificar van arriba y en su propio bloque: no se pueden ordenar
+    contra los demas hasta que alguien les ponga criticidad, y repartirlos
+    entre los otros bloques los dejaria al fondo, que es como se quedan sin
+    atender.
+
+    Cada fila dice si quien mira puede aceptarla. Aceptar es del asignado -el
+    solicitante eligio a una persona y quitarsela en silencio seria otra
+    cosa-, mientras que el bloque del area esta para verlo y, desde la
+    reasignacion, moverlo.
+    """
+    cola = cola_de(request.user)
+    bloques = {
+        nombre: _con_permiso_de_actuar(request.user, tickets)
+        for nombre, tickets in cola.items()
+    }
+
+    return render(request, "equipos/cola_tickets_equipos.html", bloques)
+
+
+def _con_permiso_de_actuar(user, tickets):
+    """Marca cada fila con si quien mira puede aceptarla.
+
+    La plantilla no puede llamar a una funcion con dos argumentos, y repetir
+    la regla en el template es como acaba pasando que el boton se oculta pero
+    la URL escrita a mano sigue funcionando.
+    """
+    filas = list(tickets)
+
+    for ticket in filas:
+        ticket.puede_actuar = puede_actuar_sobre_ticket(user, ticket)
+
+    return filas
+
+
+@exige_atender_tickets
+@exige_pertenencia_al_ticket
+@registrar_errores_vista("Error al abrir el encargo")
+def detalle_ticket(request, ticket_id):
+    """El encargo visto por quien lo va a atender, con lo que hace falta para aceptarlo.
+
+    El permiso de atender encargos va encima del candado de pertenencia a
+    proposito: el de pertenencia deja pasar el objeto que no existe para que
+    la vista responda su 404, asi que por si solo no comprueba nada.
+    """
+    ticket = get_object_or_404(
+        TicketMantenimiento.objects.select_related(
+            "dispositivo__tipo",
+            "dispositivo__marca",
+            "dispositivo__modelo",
+            "area_destino",
+            "asignado_a",
+            "solicitante",
+            "orden",
+        ),
+        pk=ticket_id,
+    )
+    formulario = AceptarTicketForm(ticket=ticket, usuario=request.user)
+
+    return render(
+        request,
+        "equipos/detalle_ticket_equipos.html",
+        {
+            "ticket": ticket,
+            "formulario": formulario,
+            "propuestas": formulario.propuestas,
+            "movimientos": ticket.movimientos.select_related("hecho_por"),
+            "puede_aceptar": ticket.estado == EstadoTicket.PEDIDO,
+        },
+    )
+
+
+@exige_atender_tickets
+@exige_pertenencia_al_ticket
+@registrar_errores_vista("Error al aceptar el encargo")
+def aceptar_ticket_vista(request, ticket_id):
+    """Toma el encargo: abre la orden de trabajo o la engancha a la de la misma salida.
+
+    Solo por POST, porque abre una hoja de trabajo. Si el equipo no esta
+    registrado no hay orden que abrir, y en vez de dejar al tecnico con un
+    error se le lleva al alta con lo que escribio el solicitante; el encargo
+    espera en la sesion y al volver queda enlazado.
+    """
+    ticket = get_object_or_404(
+        TicketMantenimiento.objects.select_related("dispositivo__tipo"),
+        pk=ticket_id,
+    )
+
+    if request.method != "POST":
+        return redirect("detalle_ticket_equipos", ticket_id=ticket.pk)
+
+    if ticket.estado != EstadoTicket.PEDIDO:
+        messages.error(
+            request,
+            f"El encargo {ticket.numero_ticket} ya no está pedido: "
+            f"está {ticket.get_estado_display().lower()}.",
+        )
+        return redirect("detalle_ticket_equipos", ticket_id=ticket.pk)
+
+    formulario = AceptarTicketForm(
+        request.POST, ticket=ticket, usuario=request.user
+    )
+
+    if not formulario.is_valid():
+        for error in formulario.errors.values():
+            messages.error(request, error.as_text())
+
+        return redirect("detalle_ticket_equipos", ticket_id=ticket.pk)
+
+    try:
+        orden = aceptar_ticket(
+            ticket,
+            request.user,
+            criticidad=formulario.cleaned_data.get("criticidad"),
+            orden=formulario.cleaned_data.get("orden"),
+        )
+    except ValueError as error:
+        # El equipo sin registrar no es un error del tecnico sino un paso que
+        # falta, y tiene su propio camino. Se distingue por el dato y no por
+        # el texto del error.
+        if ticket.dispositivo_id is None:
+            return _ir_a_registrar_el_equipo(request, ticket)
+
+        messages.error(request, str(error))
+        return redirect("detalle_ticket_equipos", ticket_id=ticket.pk)
+
+    messages.success(
+        request,
+        f"Encargo {ticket.numero_ticket} aceptado. Quedó en la orden "
+        f"{orden.numero_orden}.",
+    )
+
+    return redirect("detalle_ticket_equipos", ticket_id=ticket.pk)
+
+
+def _ir_a_registrar_el_equipo(request, ticket):
+    """Manda al alta con lo que escribio el solicitante, si puede darla de alta.
+
+    `puede_editar_equipos` se comprueba aparte de `puede_atender_tickets` a
+    proposito, aunque hoy coincidan: registrar equipos es otro oficio, y el
+    docstring del modulo dice que al tecnico de taller no hace falta
+    concederle el alta. Si no lo tiene se le dice cual es el permiso que falta
+    y que lo pida, en vez de mandarlo a una pantalla que le negara la entrada.
+    """
+    if not puede_editar_equipos(request.user):
+        messages.error(
+            request,
+            f"El equipo del encargo {ticket.numero_ticket} no está registrado "
+            "en el inventario y no se puede abrir una orden sin él. Registrar "
+            "equipos necesita el permiso de edición del inventario, que usted "
+            "no tiene: pida a Equipos que registre el equipo y vuelva a "
+            "aceptar el encargo.",
+        )
+        return redirect("detalle_ticket_equipos", ticket_id=ticket.pk)
+
+    request.session[TICKET_PENDIENTE] = ticket.pk
+    messages.info(
+        request,
+        f"El equipo del encargo {ticket.numero_ticket} todavía no está "
+        "registrado. Regístrelo y el encargo queda enlazado para aceptarlo.",
+    )
+
+    datos = urlencode(
+        {
+            "equipo_descrito": ticket.equipo_descrito,
+            "ficha_o_inventario": ticket.ficha_o_inventario,
+        }
+    )
+
+    return redirect(f"{reverse('registrar_dispositivo_equipos')}?{datos}")

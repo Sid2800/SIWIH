@@ -1,0 +1,40 @@
+{% extends 'core/base.html' %}
+
+{# La cola de quien atiende. Los sin clasificar van arriba y en su propio
+   bloque: no se pueden ordenar contra los demas hasta que alguien les ponga
+   criticidad, y al fondo se quedarian sin atender. #}
+
+{% block title %}Encargos{% endblock title %}
+
+{% block content %}
+<div class="contenedor2 equipos-pagina">
+    <div class="equipos-listado__encabezado">
+        <div class="equipos-listado__titulo">
+            <div class="tituloFormulario">
+                <div class="equipos-encabezado-superior">
+                    <div class="tituloFormulario-texto">
+                        <i class="bi bi-inboxes"></i>
+                        <h2 class="sin-margen">Encargos</h2>
+                    </div>
+                    <a class="equipos-volver equipos-encabezado-volver"
+                       href="{% url 'inicio_equipos' %}">
+                        <i class="bi bi-arrow-left"></i>
+                        Equipos
+                    </a>
+                </div>
+                <div class="tituloFormulario-subrallado"></div>
+            </div>
+        </div>
+    </div>
+
+    <p class="equipos-mantenimiento__nota">
+        Los encargos no se atienden por orden de llegada sino por criticidad.
+        Los que todavía no tienen criticidad van primero: hay que ponérsela al
+        aceptarlos.
+    </p>
+
+    {% include 'equipos/_bloque_cola_equipos.html' with titulo='Sin clasificar' tickets=sin_clasificar vacio='No hay encargos sin clasificar.' %}
+    {% include 'equipos/_bloque_cola_equipos.html' with titulo='A su nombre' tickets=mios vacio='No tiene encargos pendientes.' %}
+    {% include 'equipos/_bloque_cola_equipos.html' with titulo='De su área' tickets=del_area vacio='No hay otros encargos pendientes en su área.' %}
+</div>
+{% endblock content %}

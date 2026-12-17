@@ -85,6 +85,9 @@ from .views_mantenimiento import (
     sugerir_actividades,
 )
 from .views_tickets import (
+    aceptar_ticket_vista,
+    cola_tickets,
+    detalle_ticket,
     mis_equipos,
     mis_tickets,
     pedir_ayuda,
@@ -169,6 +172,9 @@ __all__ = [
     "registrar_salida_garantia",
     "registrar_retorno_garantia",
     # tickets
+    "aceptar_ticket_vista",
+    "cola_tickets",
+    "detalle_ticket",
     "mis_equipos",
     "mis_tickets",
     "pedir_ayuda",

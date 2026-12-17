@@ -18,7 +18,11 @@ from .services.area_service import (
     areas_hermanas,
     usuarios_en_areas,
 )
-from .services.ticket_service import area_que_atiende, equipos_a_cargo_de
+from .services.ticket_service import (
+    area_que_atiende,
+    equipos_a_cargo_de,
+    ordenes_enganchables,
+)
 
 from .models import (
     ActividadEnOrdenTrabajo,
@@ -28,6 +32,7 @@ from .models import (
     CriticidadDispositivo,
     Dispositivo,
     EstadoDispositivo,
+    EstadoOrdenTrabajo,
     GarantiaDispositivo,
     MarcaDispositivo,
     ModalidadProcedencia,
@@ -2567,3 +2572,78 @@ def _nombre_de_equipo(dispositivo):
         partes.append(dispositivo.modelo.nombre)
 
     return " - ".join(partes)
+
+
+class AceptarTicketForm(forms.Form):
+    """Lo que se pregunta al tomar un encargo: la criticidad y a que hoja va.
+
+    Dos campos y ninguno obligatorio por defecto. La criticidad solo aparece
+    cuando el encargo no la trae -el equipo registrado la hereda del
+    inventario- y entonces es obligatoria: sin ella no hay forma de ordenar
+    la cola, y quien acepta es quien puede juzgar cuanto urge.
+
+    La orden se ofrece entre las abiertas del mismo tipo de equipo, y no solo
+    entre las propuestas como misma salida: el sistema propone y el tecnico
+    decide, porque es quien sabe si de verdad fue un solo viaje. De otro tipo
+    no se ofrece ninguna: una hoja no mezcla tipos.
+    """
+
+    criticidad = forms.TypedChoiceField(
+        choices=CriticidadDispositivo.choices,
+        coerce=int,
+        label="Criticidad",
+        help_text="La fija quien acepta: es quien puede juzgar cuánto urge.",
+        widget=forms.Select(attrs={"class": "formularioCampo-select"}),
+    )
+    orden = forms.ModelChoiceField(
+        queryset=OrdenTrabajoMantenimiento.objects.none(),
+        required=False,
+        label="Orden de trabajo",
+        empty_label="Abrir una orden nueva",
+        widget=forms.Select(attrs={"class": "formularioCampo-select"}),
+        help_text="Si fue la misma salida, se engancha a la hoja ya abierta.",
+    )
+
+    def __init__(self, *args, ticket=None, usuario=None, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        self.ticket = ticket
+        self.usuario = usuario
+
+        if ticket is not None and ticket.criticidad is not None:
+            # Ya la tiene: preguntarla de nuevo seria invitar a cambiarla sin
+            # motivo, y el campo fuera (no deshabilitado) impide que un POST
+            # a mano la reescriba.
+            del self.fields["criticidad"]
+
+        if ticket is None or ticket.dispositivo_id is None:
+            # Sin equipo registrado no hay tipo, y sin tipo no hay hoja a la
+            # que enganchar: primero hay que darlo de alta.
+            del self.fields["orden"]
+            self.propuestas = []
+            return
+
+        self.propuestas = list(ordenes_enganchables(ticket))
+        propuestas = {orden.pk for orden in self.propuestas}
+
+        self.fields["orden"].queryset = (
+            OrdenTrabajoMantenimiento.objects.filter(
+                estado=EstadoOrdenTrabajo.ABIERTA,
+                tipo_id=ticket.dispositivo.tipo_id,
+            )
+            .select_related("tipo")
+            .order_by("-id")
+        )
+        self.fields["orden"].label_from_instance = (
+            lambda orden: _nombre_de_orden(orden, orden.pk in propuestas)
+        )
+
+
+def _nombre_de_orden(orden, es_de_la_misma_salida):
+    """Como se lee una hoja en el desplegable, marcando la de la misma salida."""
+    texto = f"{orden.numero_orden} · {orden.tipo.nombre} · {orden.fecha:%d/%m/%Y}"
+
+    if es_de_la_misma_salida:
+        texto = f"{texto} · misma salida"
+
+    return texto

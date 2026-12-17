@@ -1,0 +1,56 @@
+{# Un bloque de la cola. Se saca aparte porque los tres se leen igual y
+   repetir la tabla tres veces haria que se arreglara solo en una. #}
+
+<h3 class="equipos-mantenimiento__subtitulo">{{ titulo }}</h3>
+
+<table class="equipos-listado__tabla">
+    <thead>
+        <tr>
+            <th>Número</th>
+            <th>Fecha</th>
+            <th>Equipo</th>
+            <th>Criticidad</th>
+            <th>Área</th>
+            <th>Asignado a</th>
+            <th></th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for ticket in tickets %}
+            <tr>
+                <td>{{ ticket.numero_ticket }}</td>
+                <td>{{ ticket.fecha_solicitud|date:"d/m/Y" }}</td>
+                <td>
+                    {% if ticket.dispositivo %}
+                        {{ ticket.dispositivo.tipo.nombre }}
+                        {{ ticket.dispositivo.marca.nombre }}
+                    {% else %}
+                        {{ ticket.equipo_descrito }}
+                        {% if ticket.ficha_o_inventario %}
+                            ({{ ticket.ficha_o_inventario }})
+                        {% endif %}
+                    {% endif %}
+                </td>
+                <td>{{ ticket.get_criticidad_display|default:"Sin clasificar" }}</td>
+                <td>{{ ticket.area_destino.nombre_unidad }}</td>
+                <td>{{ ticket.asignado_a.get_full_name|default:ticket.asignado_a.username }}</td>
+                <td>
+                    {% if ticket.puede_actuar %}
+                        <a class="formularioBotones-boton"
+                           href="{% url 'detalle_ticket_equipos' ticket.pk %}">
+                            Abrir
+                        </a>
+                    {% else %}
+                        <small class="equipos-mantenimiento__nota">
+                            Está a nombre de otra persona.
+                        </small>
+                    {% endif %}
+                </td>
+            </tr>
+        {% empty %}
+            <tr>
+                <td colspan="7" class="equipos-mantenimiento__vacio">{{ vacio }}</td>
+            </tr>
+        {% endfor %}
+    </tbody>
+</table>

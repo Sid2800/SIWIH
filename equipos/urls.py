@@ -357,4 +357,21 @@ urlpatterns = [
         views.pedir_ayuda,
         name='pedir_ayuda_equipos'
     ),
+    # La cola de encargos: del otro lado del mostrador, con el permiso de
+    # mantenimiento encima del candado de pertenencia.
+    path(
+        'tickets/',
+        views.cola_tickets,
+        name='cola_tickets_equipos'
+    ),
+    path(
+        'tickets/<int:ticket_id>/',
+        views.detalle_ticket,
+        name='detalle_ticket_equipos'
+    ),
+    path(
+        'tickets/<int:ticket_id>/aceptar/',
+        views.aceptar_ticket_vista,
+        name='aceptar_ticket_equipos'
+    ),
 ]

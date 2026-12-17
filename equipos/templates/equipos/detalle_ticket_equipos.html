@@ -1,0 +1,101 @@
+{% extends 'core/base.html' %}
+
+{# El encargo visto por quien lo atiende. Aceptar abre la orden de trabajo o
+   la engancha a una ya abierta: por eso va por POST y nunca por un enlace. #}
+
+{% block title %}{{ ticket.numero_ticket }}{% endblock title %}
+
+{% block content %}
+<div class="contenedor2 equipos-pagina">
+    <div class="equipos-listado__encabezado">
+        <div class="equipos-listado__titulo">
+            <div class="tituloFormulario">
+                <div class="equipos-encabezado-superior">
+                    <div class="tituloFormulario-texto">
+                        <i class="bi bi-ticket-detailed"></i>
+                        <h2 class="sin-margen">{{ ticket.numero_ticket }}</h2>
+                    </div>
+                    <a class="equipos-volver equipos-encabezado-volver"
+                       href="{% url 'cola_tickets_equipos' %}">
+                        <i class="bi bi-arrow-left"></i>
+                        Encargos
+                    </a>
+                </div>
+                <div class="tituloFormulario-subrallado"></div>
+            </div>
+        </div>
+    </div>
+
+    <dl class="equipos-detalle__datos">
+        <dt>Equipo</dt>
+        <dd>
+            {% if ticket.dispositivo %}
+                {{ ticket.dispositivo.tipo.nombre }}
+                {{ ticket.dispositivo.marca.nombre }}
+                ({{ ticket.dispositivo.codigo }})
+            {% else %}
+                {{ ticket.equipo_descrito }}
+                {% if ticket.ficha_o_inventario %}({{ ticket.ficha_o_inventario }}){% endif %}
+                <small class="equipos-mantenimiento__nota">
+                    No está registrado en el inventario.
+                </small>
+            {% endif %}
+        </dd>
+        <dt>Problema</dt>
+        <dd>{{ ticket.problema }}</dd>
+        <dt>Pedido el</dt>
+        <dd>{{ ticket.fecha_solicitud|date:"d/m/Y" }}</dd>
+        <dt>Lo pidió</dt>
+        <dd>
+            {% if ticket.solicitante %}
+                {{ ticket.solicitante.get_full_name|default:ticket.solicitante.username }}
+            {% else %}
+                {{ ticket.solicitado_por }} ({{ ticket.get_origen_display }})
+            {% endif %}
+        </dd>
+        <dt>Criticidad</dt>
+        <dd>{{ ticket.get_criticidad_display|default:"Sin clasificar" }}</dd>
+        <dt>Estado</dt>
+        <dd>{{ ticket.get_estado_display }}</dd>
+        {% if ticket.orden %}
+            <dt>Orden de trabajo</dt>
+            <dd>{{ ticket.orden.numero_orden }}</dd>
+        {% endif %}
+    </dl>
+
+    {% if puede_aceptar %}
+        {% if propuestas %}
+            <p class="equipos-mantenimiento__nota">
+                De la misma salida hay {{ propuestas|length }} orden(es) abierta(s):
+                {% for orden in propuestas %}{{ orden.numero_orden }}{% if not forloop.last %}, {% endif %}{% endfor %}.
+                Se proponen, no se enganchan solas: usted es quien sabe si de
+                verdad fue el mismo viaje.
+            </p>
+        {% endif %}
+
+        <form method="post" action="{% url 'aceptar_ticket_equipos' ticket.pk %}">
+            {% csrf_token %}
+            {{ formulario.as_p }}
+            <button type="submit" class="formularioBotones-boton">
+                <i class="bi bi-check2"></i>
+                Aceptar el encargo
+            </button>
+        </form>
+    {% endif %}
+
+    <h3 class="equipos-mantenimiento__subtitulo">Bitácora</h3>
+    <ul>
+        {% for movimiento in movimientos %}
+            <li>
+                {{ movimiento.fecha|date:"d/m/Y H:i" }} &middot;
+                {{ movimiento.get_tipo_display }}:
+                {{ movimiento.valor_anterior }} &rarr; {{ movimiento.valor_nuevo }}
+                ({{ movimiento.hecho_por.get_full_name|default:movimiento.hecho_por.username }})
+                {% if movimiento.motivo %}<small class="equipos-mantenimiento__nota">{{ movimiento.motivo }}</small>{% endif %}
+            </li>
+        {% empty %}
+            <li class="equipos-mantenimiento__vacio">Todavía no hay movimientos.</li>
+        {% endfor %}
+    </ul>
+</div>
+{% endblock content %}

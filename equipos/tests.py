@@ -49,6 +49,7 @@ from .services.area_service import (
 )
 from .permisos import (
     puede_actuar_sobre_ticket,
+    puede_editar_equipos,
     puede_atender_tickets,
     puede_pedir_ayuda,
     puede_reasignar_ticket,
@@ -57,14 +58,19 @@ from .permisos import (
 from .services.garantia_service import calcular_estado_garantia
 from .services.ticket_service import (
     AREA_POR_CATEGORIA,
+    aceptar_ticket,
     anotar_movimiento,
     area_que_atiende,
+    cola_de,
     crear_ticket,
+    enlazar_equipo_al_ticket,
     equipos_a_cargo_de,
+    ordenes_enganchables,
     siguiente_correlativo,
     turno_de,
 )
 from .forms import (
+    AceptarTicketForm,
     ColoresOrdenadosField,
     DispositivoCreateForm,
     EquipoEnOrdenForm,
@@ -5132,3 +5138,501 @@ class ZonaDelSolicitanteTests(TestCase):
 
         self.assertNotContains(respuesta, "BETO")
         self.assertNotContains(respuesta, "zz_zona_otro")
+
+    # ---- La cola de encargos y aceptar ---------------------------------
+
+    def _otra_ubicacion(self):
+        """Otra sala del hospital, para probar que la salida no es la misma."""
+        unidad = Unidad.objects.get_or_create(
+            nombre_unidad="SALA LEJANA ZONA DE PRUEBA",
+            defaults={
+                "nombre_corto_unidad": "SLZ",
+                "creado_por": self.registrador,
+                "modificado_por": self.registrador,
+            },
+        )[0]
+        return ExpedienteUbicacion.objects.create(
+            unidad_no_clinica=unidad,
+            tipo=ExpedienteUbicacion.TIPO_NO_CLINICA,
+        )
+
+    def _equipo_gemelo(self, criticidad=CriticidadDispositivo.MEDIA, ubicacion=None):
+        """Otro aparato del mismo tipo que el monitor, en la sala que se diga.
+
+        El ayudante del modulo crea un tipo nuevo por cada usuario, y aqui
+        hace falta lo contrario: dos aparatos del mismo tipo, que es lo unico
+        que una hoja de trabajo puede juntar.
+        """
+        dispositivo = Dispositivo.objects.create(
+            tipo=self.monitor_critico.tipo,
+            marca=self.monitor_critico.marca,
+            modelo=self.monitor_critico.modelo,
+            modalidad_procedencia=ModalidadProcedencia.COMPRA,
+            procedencia=self.monitor_critico.procedencia,
+            area=self.monitor_critico.area,
+            criticidad=criticidad,
+            creado_por=self.registrador,
+            modificado_por=self.registrador,
+        )
+        AsignacionDispositivo.objects.create(
+            dispositivo=dispositivo,
+            ubicacion=ubicacion or self.ubicacion,
+            responsable=self.empleado_auxiliar,
+            creado_por=self.registrador,
+            modificado_por=self.registrador,
+        )
+        return dispositivo
+
+    def _pedir_por(self, dispositivo):
+        """Un encargo por un equipo registrado, como lo pide el solicitante."""
+        return crear_ticket(
+            self.auxiliar,
+            dispositivo=dispositivo,
+            asignado_a=self.tecnico_biomedico,
+            problema="No enciende.",
+        )
+
+    def _orden_abierta_de(self, dispositivo):
+        """Acepta un encargo de ese aparato: devuelve (ticket, orden)."""
+        ticket = self._pedir_por(dispositivo)
+        return ticket, aceptar_ticket(ticket, self.tecnico_biomedico)
+
+    def _de_otro_tipo(self):
+        """Un aparato de otro tipo, en la misma sala y a cargo de la misma persona."""
+        dispositivo = _dispositivo_de_prueba(self.tecnico_soporte, categoria="MEDICO")
+        self._asignar(dispositivo, self.empleado_auxiliar)
+        return dispositivo
+
+    # ---- El orden de la cola -------------------------------------------
+
+    def test_la_cola_ordena_por_criticidad_y_luego_por_numero(self):
+        baja = self._pedir(CriticidadDispositivo.BAJA)
+        alta = self._pedir(CriticidadDispositivo.ALTA)
+        media_primero = self._pedir(CriticidadDispositivo.MEDIA)
+        media_despues = self._pedir(CriticidadDispositivo.MEDIA)
+
+        cola = cola_de(self.tecnico_biomedico)
+
+        self.assertEqual(
+            [ticket.pk for ticket in cola["mios"]],
+            [alta.pk, media_primero.pk, media_despues.pk, baja.pk],
+        )
+
+    def test_los_tickets_sin_criticidad_van_en_su_propio_bloque(self):
+        sin_clasificar = self._pedir(None)
+        clasificado = self._pedir(CriticidadDispositivo.ALTA)
+
+        cola = cola_de(self.tecnico_biomedico)
+
+        self.assertEqual(
+            [ticket.pk for ticket in cola["sin_clasificar"]], [sin_clasificar.pk]
+        )
+        self.assertEqual([ticket.pk for ticket in cola["mios"]], [clasificado.pk])
+
+    def test_la_cola_separa_lo_mio_de_lo_que_es_del_area(self):
+        mio = self._pedir(CriticidadDispositivo.ALTA)
+        del_companero = self._pedir(CriticidadDispositivo.ALTA)
+        TicketMantenimiento.objects.filter(pk=del_companero.pk).update(
+            asignado_a=self.tecnico_soporte
+        )
+
+        cola = cola_de(self.tecnico_biomedico)
+
+        self.assertEqual([ticket.pk for ticket in cola["mios"]], [mio.pk])
+        self.assertEqual([ticket.pk for ticket in cola["del_area"]], [del_companero.pk])
+
+    def test_la_cola_no_muestra_los_encargos_de_otra_area(self):
+        ajeno = self._pedir(CriticidadDispositivo.ALTA, area=self.u_soporte)
+        TicketMantenimiento.objects.filter(pk=ajeno.pk).update(
+            asignado_a=self.tecnico_soporte
+        )
+        mio = self._pedir(CriticidadDispositivo.ALTA)
+
+        cola = cola_de(self.tecnico_biomedico)
+        vistos = {
+            ticket.pk
+            for bloque in cola.values()
+            for ticket in bloque
+        }
+
+        self.assertIn(mio.pk, vistos)
+        self.assertNotIn(ajeno.pk, vistos)
+
+    def test_quien_ve_todas_las_areas_ve_la_cola_entera(self):
+        # El filtro por area no se escribe como un Q vacio dentro del OR:
+        # Django lo absorberia y el que lo ve todo veria solo lo suyo.
+        de_otra_area = self._pedir(CriticidadDispositivo.ALTA, area=self.u_soporte)
+        TicketMantenimiento.objects.filter(pk=de_otra_area.pk).update(
+            asignado_a=self.tecnico_soporte
+        )
+        administrador = User.objects.create_superuser("zz_zona_admin", password="x")
+
+        cola = cola_de(administrador)
+
+        self.assertIn(
+            de_otra_area.pk, {ticket.pk for ticket in cola["del_area"]}
+        )
+
+    def test_la_cola_solo_trae_lo_que_sigue_pedido(self):
+        pedido = self._pedir(CriticidadDispositivo.ALTA)
+        aceptado = self._pedir(CriticidadDispositivo.ALTA)
+        self._aceptar(aceptado, 5)
+
+        self.assertEqual(
+            [ticket.pk for ticket in cola_de(self.tecnico_biomedico)["mios"]],
+            [pedido.pk],
+        )
+
+    # ---- Aceptar --------------------------------------------------------
+
+    def test_aceptar_sin_criticidad_un_ticket_sin_equipo_es_un_error(self):
+        ticket = self._pedir(None)
+
+        with self.assertRaisesMessage(ValueError, "hay que ponerle la criticidad"):
+            aceptar_ticket(ticket, self.tecnico_biomedico, criticidad=None)
+
+    def test_aceptar_un_ticket_sin_equipo_registrado_no_abre_orden(self):
+        # Hay que registrar el equipo primero: una hoja de trabajo nombra un
+        # aparato del inventario, no un texto escrito a mano.
+        ticket = self._pedir(None)
+        ordenes_antes = OrdenTrabajoMantenimiento.objects.count()
+
+        with self.assertRaisesMessage(ValueError, "no está registrado"):
+            aceptar_ticket(
+                ticket,
+                self.tecnico_biomedico,
+                criticidad=CriticidadDispositivo.ALTA,
+            )
+
+        self.assertEqual(OrdenTrabajoMantenimiento.objects.count(), ordenes_antes)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.PEDIDO)
+        self.assertIsNone(ticket.criticidad)
+
+    def test_aceptar_abre_una_orden_con_la_fecha_en_que_se_pidio(self):
+        ticket = self._pedir_por(self.monitor_critico)
+
+        orden = aceptar_ticket(ticket, self.tecnico_biomedico)
+
+        self.assertEqual(orden.fecha_solicitud, ticket.fecha_solicitud)
+        self.assertEqual(orden.tipo_id, self.monitor_critico.tipo_id)
+        self.assertEqual(orden.operario, self.tecnico_biomedico)
+        self.assertEqual(orden.clase, ClaseMantenimiento.CORRECTIVO)
+        self.assertEqual(orden.estado, EstadoOrdenTrabajo.ABIERTA)
+        self.assertIn("No enciende", orden.observaciones)
+
+    def test_aceptar_pone_el_equipo_en_la_hoja_y_marca_el_ticket(self):
+        ticket = self._pedir_por(self.monitor_critico)
+
+        orden = aceptar_ticket(ticket, self.tecnico_biomedico)
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.ACEPTADO)
+        self.assertEqual(ticket.orden_id, orden.pk)
+        self.assertIsNotNone(ticket.fecha_aceptado)
+        self.assertTrue(
+            EquipoEnOrdenTrabajo.objects.filter(
+                orden=orden, dispositivo=self.monitor_critico
+            ).exists()
+        )
+
+    def test_aceptar_anota_el_estado_y_la_criticidad_que_se_puso(self):
+        ticket = self._pedir_por(self.monitor_critico)
+        TicketMantenimiento.objects.filter(pk=ticket.pk).update(criticidad=None)
+        ticket.refresh_from_db()
+
+        aceptar_ticket(
+            ticket,
+            self.tecnico_biomedico,
+            criticidad=CriticidadDispositivo.MEDIA,
+        )
+
+        tipos = [movimiento.tipo for movimiento in ticket.movimientos.all()]
+        self.assertIn(TipoMovimientoTicket.ESTADO, tipos)
+        self.assertIn(TipoMovimientoTicket.CRITICIDAD, tipos)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.criticidad, CriticidadDispositivo.MEDIA)
+
+    def test_aceptar_sin_tocar_la_criticidad_no_anota_criticidad(self):
+        ticket = self._pedir_por(self.monitor_critico)
+
+        aceptar_ticket(ticket, self.tecnico_biomedico)
+
+        self.assertEqual(
+            [movimiento.tipo for movimiento in ticket.movimientos.all()],
+            [TipoMovimientoTicket.ESTADO],
+        )
+
+    def test_aceptar_un_ticket_de_papel_copia_quien_lo_pidio_a_la_orden(self):
+        # La orden exige el nombre cuando el origen es PAPEL: sin copiarlo,
+        # revienta con ValidationError y el encargo no se puede aceptar.
+        ticket = self._pedir_por(self.monitor_critico)
+        TicketMantenimiento.objects.filter(pk=ticket.pk).update(
+            origen=OrigenOrdenTrabajo.PAPEL,
+            solicitante=None,
+            solicitado_por="JUANA LOPEZ",
+        )
+        ticket.refresh_from_db()
+
+        orden = aceptar_ticket(ticket, self.tecnico_biomedico)
+
+        self.assertEqual(orden.origen, OrigenOrdenTrabajo.PAPEL)
+        self.assertEqual(orden.solicitado_por, ticket.solicitado_por)
+
+    # ---- Enganchar a la orden de la misma salida ------------------------
+
+    def test_se_puede_enganchar_a_una_orden_abierta_de_la_misma_salida(self):
+        _, orden_del_primero = self._orden_abierta_de(self.monitor_critico)
+        segundo = self._pedir_por(self._equipo_gemelo())
+
+        orden = aceptar_ticket(
+            segundo, self.tecnico_biomedico, orden=orden_del_primero
+        )
+
+        self.assertEqual(orden.pk, orden_del_primero.pk)
+        self.assertEqual(orden.tickets.count(), 2)
+        self.assertEqual(orden.equipos.count(), 2)
+
+    def test_la_orden_de_la_misma_salida_si_se_propone(self):
+        # El contrapeso de las pruebas que miran una lista vacia: si
+        # `ordenes_enganchables` no propusiera nunca nada, pasarian igual.
+        _, orden_del_primero = self._orden_abierta_de(self.monitor_critico)
+        segundo = self._pedir_por(self._equipo_gemelo())
+
+        self.assertEqual(
+            [orden.pk for orden in ordenes_enganchables(segundo)],
+            [orden_del_primero.pk],
+        )
+
+    def test_no_se_engancha_a_una_orden_de_otro_tipo_de_equipo(self):
+        # Review Focus 5: una hoja no mezcla tipos.
+        _, orden_de_otro_tipo = self._orden_abierta_de(self._de_otro_tipo())
+        ticket = self._pedir_por(self.monitor_critico)
+
+        with self.assertRaisesMessage(ValueError, "otro tipo de equipo"):
+            aceptar_ticket(
+                ticket, self.tecnico_biomedico, orden=orden_de_otro_tipo
+            )
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.PEDIDO)
+        self.assertNotIn(
+            orden_de_otro_tipo.pk,
+            [orden.pk for orden in ordenes_enganchables(ticket)],
+        )
+
+    def test_no_se_propone_enganchar_a_una_orden_pedida_mas_de_una_hora_antes(self):
+        primero, orden = self._orden_abierta_de(self.monitor_critico)
+        TicketMantenimiento.objects.filter(pk=primero.pk).update(
+            fecha_creado=timezone.now() - datetime.timedelta(hours=2)
+        )
+        segundo = self._pedir_por(self._equipo_gemelo())
+
+        self.assertNotIn(
+            orden.pk, [propuesta.pk for propuesta in ordenes_enganchables(segundo)]
+        )
+
+    def test_no_se_propone_enganchar_a_una_orden_de_otra_area(self):
+        _, orden = self._orden_abierta_de(self.monitor_critico)
+        segundo = self._pedir_por(
+            self._equipo_gemelo(ubicacion=self._otra_ubicacion())
+        )
+
+        self.assertNotIn(
+            orden.pk, [propuesta.pk for propuesta in ordenes_enganchables(segundo)]
+        )
+
+    def test_un_equipo_sin_asignacion_abierta_no_propone_ninguna_orden(self):
+        # Sin asignacion abierta no se sabe de que sala salio el aparato, y
+        # adivinarlo engancharia hojas de dos salidas distintas.
+        self._orden_abierta_de(self.monitor_critico)
+        suelto = self._equipo_gemelo()
+        AsignacionDispositivo.objects.filter(dispositivo=suelto).update(
+            fecha_fin=timezone.now()
+        )
+        segundo = self._pedir_por(suelto)
+
+        self.assertEqual(list(ordenes_enganchables(segundo)), [])
+
+    def test_no_se_propone_una_orden_que_ya_se_cerro(self):
+        _, orden = self._orden_abierta_de(self.monitor_critico)
+        OrdenTrabajoMantenimiento.objects.filter(pk=orden.pk).update(
+            estado=EstadoOrdenTrabajo.CERRADA
+        )
+        segundo = self._pedir_por(self._equipo_gemelo())
+
+        self.assertEqual(list(ordenes_enganchables(segundo)), [])
+
+    def test_un_ticket_sin_equipo_registrado_no_propone_ninguna_orden(self):
+        self._orden_abierta_de(self.monitor_critico)
+
+        self.assertEqual(list(ordenes_enganchables(self._pedir(None))), [])
+
+    # ---- El formulario de aceptar ---------------------------------------
+
+    def test_el_formulario_solo_pregunta_la_criticidad_cuando_falta(self):
+        con_criticidad = self._pedir_por(self.monitor_critico)
+        sin_criticidad = self._pedir(None)
+
+        self.assertNotIn(
+            "criticidad",
+            AceptarTicketForm(
+                ticket=con_criticidad, usuario=self.tecnico_biomedico
+            ).fields,
+        )
+        self.assertTrue(
+            AceptarTicketForm(ticket=sin_criticidad, usuario=self.tecnico_biomedico)
+            .fields["criticidad"]
+            .required
+        )
+
+    def test_el_formulario_no_ofrece_ordenes_de_otro_tipo_de_equipo(self):
+        _, orden_ajena = self._orden_abierta_de(self._de_otro_tipo())
+        _, propia = self._orden_abierta_de(self.monitor_critico)
+        ticket = self._pedir_por(self._equipo_gemelo())
+
+        ofrecidas = set(
+            AceptarTicketForm(ticket=ticket, usuario=self.tecnico_biomedico)
+            .fields["orden"]
+            .queryset
+        )
+
+        self.assertIn(propia, ofrecidas)
+        self.assertNotIn(orden_ajena, ofrecidas)
+
+    # ---- Las pantallas ---------------------------------------------------
+
+    def test_la_cola_pide_el_permiso_de_mantenimiento(self):
+        self.client.force_login(self.auxiliar)
+
+        respuesta = self.client.get(reverse("cola_tickets_equipos"))
+
+        self.assertRedirects(
+            respuesta, reverse("acceso_denegado"), fetch_redirect_response=False
+        )
+
+    def test_quien_no_atiende_encargos_no_llega_al_404_de_uno_que_no_existe(self):
+        # El candado de pertenencia deja pasar el objeto inexistente para que
+        # la vista responda su 404, asi que por si solo no comprueba nada:
+        # encima tiene que ir el permiso de atender encargos.
+        self.client.force_login(self.auxiliar)
+
+        respuesta = self.client.get(reverse("detalle_ticket_equipos", args=[9999999]))
+
+        self.assertRedirects(
+            respuesta, reverse("acceso_denegado"), fetch_redirect_response=False
+        )
+
+    def test_quien_no_es_el_asignado_no_acepta(self):
+        ticket = self._pedir_por(self.monitor_critico)
+        self.client.force_login(self.tecnico_soporte)
+
+        respuesta = self.client.post(
+            reverse("aceptar_ticket_equipos", args=[ticket.pk])
+        )
+
+        self.assertRedirects(
+            respuesta, reverse("acceso_denegado"), fetch_redirect_response=False
+        )
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.PEDIDO)
+
+    def test_el_detalle_ofrece_la_orden_de_la_misma_salida(self):
+        _, orden = self._orden_abierta_de(self.monitor_critico)
+        segundo = self._pedir_por(self._equipo_gemelo())
+        self.client.force_login(self.tecnico_biomedico)
+
+        respuesta = self.client.get(
+            reverse("detalle_ticket_equipos", args=[segundo.pk])
+        )
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertIn(orden.pk, {o.pk for o in respuesta.context["propuestas"]})
+        self.assertContains(respuesta, orden.numero_orden)
+
+    def test_aceptar_desde_la_pantalla_abre_la_orden(self):
+        ticket = self._pedir_por(self.monitor_critico)
+        self.client.force_login(self.tecnico_biomedico)
+
+        respuesta = self.client.post(
+            reverse("aceptar_ticket_equipos", args=[ticket.pk]), {}
+        )
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.ACEPTADO)
+        self.assertIsNotNone(ticket.orden_id)
+        self.assertRedirects(
+            respuesta,
+            reverse("detalle_ticket_equipos", args=[ticket.pk]),
+            fetch_redirect_response=False,
+        )
+
+    def test_aceptar_un_ticket_sin_equipo_lleva_al_alta_con_lo_escrito(self):
+        ticket = self._pedir(None)
+        self.client.force_login(self.tecnico_biomedico)
+
+        respuesta = self.client.post(
+            reverse("aceptar_ticket_equipos", args=[ticket.pk]),
+            {"criticidad": str(CriticidadDispositivo.ALTA.value)},
+        )
+
+        self.assertEqual(respuesta.status_code, 302)
+        self.assertIn(reverse("registrar_dispositivo_equipos"), respuesta.url)
+        self.assertIn("Equipo+de+prueba", respuesta.url)
+        self.assertEqual(
+            self.client.session["equipos_ticket_pendiente"], ticket.pk
+        )
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.PEDIDO)
+
+    def test_sin_el_permiso_de_alta_se_dice_que_falta_y_no_se_manda_al_registro(self):
+        # Registrar equipos es otro permiso que atender encargos: hoy
+        # coinciden, pero el tecnico de taller no tiene por que dar de alta.
+        ticket = self._pedir(None)
+        self.client.force_login(self.tecnico_biomedico)
+
+        with mock.patch(
+            "equipos.views_tickets.puede_editar_equipos", return_value=False
+        ):
+            respuesta = self.client.post(
+                reverse("aceptar_ticket_equipos", args=[ticket.pk]),
+                {"criticidad": str(CriticidadDispositivo.ALTA.value)},
+                follow=True,
+            )
+
+        self.assertNotIn("equipos_ticket_pendiente", self.client.session)
+        textos = [str(aviso) for aviso in respuesta.context["messages"]]
+        self.assertTrue(any("permiso" in texto for texto in textos), textos)
+
+    # ---- La vuelta del alta ----------------------------------------------
+
+    def test_enlazar_el_equipo_deja_el_ticket_listo_para_aceptar(self):
+        ticket = self._pedir(None)
+
+        enlazado = enlazar_equipo_al_ticket(
+            ticket.pk, self.monitor_critico, self.tecnico_biomedico
+        )
+
+        self.assertIsNotNone(enlazado)
+        self.assertEqual(enlazado.dispositivo_id, self.monitor_critico.pk)
+        self.assertEqual(enlazado.equipo_descrito, "")
+
+    def test_no_se_enlaza_el_equipo_a_un_encargo_ajeno(self):
+        # La vuelta del alta viaja por la sesion; aun asi se vuelve a
+        # preguntar, porque quien registra puede no ser el asignado.
+        ticket = self._pedir(None)
+
+        self.assertIsNone(
+            enlazar_equipo_al_ticket(
+                ticket.pk, self.monitor_critico, self.tecnico_soporte
+            )
+        )
+        ticket.refresh_from_db()
+        self.assertIsNone(ticket.dispositivo_id)
+
+    def test_el_permiso_de_alta_no_es_el_de_atender_encargos(self):
+        # La advertencia del plan: hoy coinciden, y por eso se comprueban por
+        # separado en vez de dar por hecho que son el mismo.
+        self.assertTrue(puede_atender_tickets(self.tecnico_biomedico))
+        self.assertTrue(puede_editar_equipos(self.tecnico_biomedico))
+        self.assertFalse(puede_editar_equipos(self.auxiliar))
