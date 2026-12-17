@@ -12,6 +12,7 @@
 #   views_catalogos.py     tipos, marcas, modelos y procedencias
 #   views_garantias.py     panel de garantias y pausas por reparacion
 #   views_mantenimiento.py calendario, planes y ordenes de trabajo
+#   views_tickets.py       zona del solicitante: sus equipos y sus encargos
 
 # MediaService no es una vista, pero se reexporta a proposito: hay codigo que
 # lo sustituye por un doble apuntando a equipos.views.MediaService, y quitarlo
@@ -82,6 +83,11 @@ from .views_mantenimiento import (
     quitar_equipo_orden,
     realizar_visita,
     sugerir_actividades,
+)
+from .views_tickets import (
+    mis_equipos,
+    mis_tickets,
+    pedir_ayuda,
 )
 from .views_inventario import (
     agregar_imagen_dispositivo,
@@ -162,4 +168,8 @@ __all__ = [
     "terminar_garantia",
     "registrar_salida_garantia",
     "registrar_retorno_garantia",
+    # tickets
+    "mis_equipos",
+    "mis_tickets",
+    "pedir_ayuda",
 ]

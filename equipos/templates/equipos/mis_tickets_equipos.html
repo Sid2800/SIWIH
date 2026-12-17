@@ -1,0 +1,84 @@
+{% extends 'core/base.html' %}
+{% load static %}
+
+{# Zona del solicitante: sin menu ni enlaces del inventario. #}
+
+{% block title %}Mis solicitudes{% endblock title %}
+
+{% block content %}
+<div class="contenedor2 equipos-pagina">
+    <div class="equipos-listado__encabezado">
+        <div class="equipos-listado__titulo">
+            <div class="tituloFormulario">
+                <div class="equipos-encabezado-superior">
+                    <div class="tituloFormulario-texto">
+                        <i class="bi bi-ticket-detailed"></i>
+                        <h2 class="sin-margen">Mis solicitudes</h2>
+                    </div>
+                    <a class="equipos-volver equipos-encabezado-volver"
+                       href="{% url 'mis_equipos_equipos' %}">
+                        <i class="bi bi-arrow-left"></i>
+                        Mis equipos
+                    </a>
+                </div>
+                <div class="tituloFormulario-subrallado"></div>
+            </div>
+        </div>
+    </div>
+
+    <p class="equipos-mantenimiento__nota">
+        Cada solicitud lleva un número de turno. Se atienden por criticidad,
+        así que un turno posterior puede pasar adelante si el equipo detiene un
+        servicio.
+    </p>
+
+    <table class="equipos-listado__tabla">
+        <thead>
+            <tr>
+                <th>Número</th>
+                <th>Fecha</th>
+                <th>Equipo</th>
+                <th>Se le pidió a</th>
+                <th>Estado</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for ticket in tickets %}
+                <tr>
+                    <td>{{ ticket.numero_ticket }}</td>
+                    <td>{{ ticket.fecha_solicitud|date:"d/m/Y" }}</td>
+                    <td>
+                        {% if ticket.dispositivo %}
+                            {{ ticket.dispositivo.tipo.nombre }}
+                            {{ ticket.dispositivo.marca.nombre }}
+                        {% else %}
+                            {{ ticket.equipo_descrito }}
+                            {% if ticket.ficha_o_inventario %}
+                                ({{ ticket.ficha_o_inventario }})
+                            {% endif %}
+                        {% endif %}
+                    </td>
+                    <td>
+                        {{ ticket.asignado_a.get_full_name|default:ticket.asignado_a.username }}
+                        <small class="equipos-mantenimiento__nota">
+                            {{ ticket.area_destino.nombre_unidad }}
+                        </small>
+                    </td>
+                    <td>{{ ticket.get_estado_display }}</td>
+                </tr>
+            {% empty %}
+                <tr>
+                    <td colspan="5" class="equipos-mantenimiento__vacio">
+                        Todavía no ha pedido ayuda por ningún equipo.
+                    </td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    <a class="formularioBotones-boton" href="{% url 'pedir_ayuda_equipos' %}">
+        <i class="bi bi-plus-lg"></i>
+        Pedir ayuda
+    </a>
+</div>
+{% endblock content %}

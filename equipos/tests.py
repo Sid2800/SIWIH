@@ -59,6 +59,8 @@ from .services.ticket_service import (
     AREA_POR_CATEGORIA,
     anotar_movimiento,
     area_que_atiende,
+    crear_ticket,
+    equipos_a_cargo_de,
     siguiente_correlativo,
 )
 from .forms import (
@@ -66,6 +68,7 @@ from .forms import (
     DispositivoCreateForm,
     EquipoEnOrdenForm,
     MarcaEnTipoForm,
+    PedirAyudaForm,
     TipoCatalogoForm,
 )
 from .models import (
@@ -4539,3 +4542,362 @@ class TicketMantenimientoTests(TestCase):
             self._vista_con_el_candado(exige_atender_tickets_json)(peticion).status_code,
             403,
         )
+
+
+class ZonaDelSolicitanteTests(TestCase):
+    """La puerta de quien pide ayuda: sus equipos, sus tickets y la solicitud.
+
+    El anti objetivo del diseno manda aqui: pedir ayuda no abre el inventario.
+    Por eso quien protagoniza estas pruebas es un auxiliar sin perfil en EQ.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        from usuario.models import PerfilUnidad
+
+        cls.registrador = User.objects.create_user("zz_zona_reg", password="x")
+
+        def unidad(nombre, corto):
+            return Unidad.objects.get_or_create(
+                nombre_unidad=nombre,
+                defaults={
+                    "nombre_corto_unidad": corto,
+                    "creado_por": cls.registrador,
+                    "modificado_por": cls.registrador,
+                },
+            )[0]
+
+        cls.eq = Unidad.objects.filter(nombre_corto_unidad="EQ").first() or unidad(
+            "EQUIPOS", "EQ"
+        )
+        cls.u_biomedico = unidad("BIOMEDICO", "BIO")
+        cls.u_soporte = unidad("SOPORTE TECNOLOGICO", "ST")
+        cls.u_mantenimiento = unidad("MANTENIMIENTO", "MAN")
+
+        # La base de pruebas nace de migraciones y no trae las unidades de
+        # mantenimiento: se aplica el mismo mapa que siembra 0048.
+        for categoria, area in AREA_POR_CATEGORIA.items():
+            CategoriaEquipo.objects.filter(nombre=categoria).update(
+                area_responsable=unidad(area, area[:3])
+            )
+
+        cls.auxiliar = User.objects.create_user("zz_zona_aux", password="x")
+        cls.otro_usuario = User.objects.create_user("zz_zona_otro", password="x")
+
+        def empleado(dni, nombre, usuario):
+            return Empleado.objects.create(
+                dni=dni,
+                primer_nombre=nombre,
+                primer_apellido="PRUEBA",
+                estado=EstadoRegistro.ACTIVO,
+                usuario=usuario,
+                creado_por=cls.registrador,
+                modificado_por=cls.registrador,
+            )
+
+        cls.empleado_auxiliar = empleado("0801199000001", "ANA", cls.auxiliar)
+        cls.empleado_otro = empleado("0801199000002", "BETO", cls.otro_usuario)
+
+        def tecnico(nombre, area):
+            usuario = User.objects.create_user(nombre, password="x")
+            PerfilUnidad.objects.create(
+                usuario=usuario, servicio_unidad=cls.eq, rol="digitador"
+            )
+            PerfilUnidad.objects.create(
+                usuario=usuario, servicio_unidad=area, rol="digitador"
+            )
+            return usuario
+
+        cls.tecnico_biomedico = tecnico("zz_zona_bio", cls.u_biomedico)
+        cls.tecnico_soporte = tecnico("zz_zona_sop", cls.u_soporte)
+
+        cls.ubicacion = ExpedienteUbicacion.objects.create(
+            unidad_no_clinica=unidad("BODEGA ZONA DE PRUEBA", "BZP"),
+            tipo=ExpedienteUbicacion.TIPO_NO_CLINICA,
+        )
+
+        # Un equipo por usuario registrador: el tipo y la procedencia que arma
+        # el ayudante llevan su pk en el nombre, y los dos son unicos.
+        cls.monitor_critico = _dispositivo_de_prueba(cls.auxiliar, categoria="MEDICO")
+        cls.monitor_critico.criticidad = CriticidadDispositivo.ALTA
+        cls.monitor_critico.save(update_fields=["criticidad"])
+        cls._asignar(cls.monitor_critico, cls.empleado_auxiliar)
+
+        cls.equipo_ajeno = _dispositivo_de_prueba(cls.otro_usuario, categoria="MEDICO")
+        cls._asignar(cls.equipo_ajeno, cls.empleado_otro)
+
+        # Una categoria que nadie clasifico: no tiene area responsable.
+        CategoriaEquipo.objects.create(nombre="SIN CLASIFICAR ZONA")
+        cls.equipo_sin_area = _dispositivo_de_prueba(
+            cls.registrador, categoria="SIN CLASIFICAR ZONA"
+        )
+        cls._asignar(cls.equipo_sin_area, cls.empleado_auxiliar)
+
+    @classmethod
+    def _asignar(cls, dispositivo, empleado):
+        return AsignacionDispositivo.objects.create(
+            dispositivo=dispositivo,
+            ubicacion=cls.ubicacion,
+            responsable=empleado,
+            creado_por=cls.registrador,
+            modificado_por=cls.registrador,
+        )
+
+    def _datos(self, **cambios):
+        datos = {
+            "problema": "No enciende.",
+            "asignado_a": str(self.tecnico_biomedico.pk),
+        }
+        datos.update(cambios)
+        return datos
+
+    # ---- Mis equipos ---------------------------------------------------
+
+    def test_mis_equipos_solo_muestra_los_que_tengo_a_cargo(self):
+        self.client.force_login(self.auxiliar)
+        respuesta = self.client.get(reverse("mis_equipos_equipos"))
+
+        self.assertEqual(respuesta.status_code, 200)
+        vistos = {equipo.pk for equipo in respuesta.context["equipos"]}
+        self.assertIn(self.monitor_critico.pk, vistos)
+        self.assertNotIn(self.equipo_ajeno.pk, vistos)
+
+    def test_equipos_a_cargo_de_mira_la_asignacion_abierta(self):
+        self.assertEqual(
+            {equipo.pk for equipo in equipos_a_cargo_de(self.otro_usuario)},
+            {self.equipo_ajeno.pk},
+        )
+
+    def test_quien_no_tiene_empleado_enlazado_no_tiene_equipos_a_cargo(self):
+        suelto = User.objects.create_user("zz_zona_suelto", password="x")
+        self.assertEqual(list(equipos_a_cargo_de(suelto)), [])
+        self.assertEqual(list(equipos_a_cargo_de(AnonymousUser())), [])
+
+    def test_la_zona_del_solicitante_no_abre_el_inventario(self):
+        # El anti objetivo, por el lado de las pantallas: ni un enlace al
+        # inventario, al alta o a la ficha del equipo.
+        self.client.force_login(self.auxiliar)
+        prohibidos = (
+            reverse("listado_dispositivos_equipos"),
+            reverse("registrar_dispositivo_equipos"),
+            reverse(
+                "detalle_dispositivo_equipos", args=[self.monitor_critico.pk]
+            ),
+        )
+
+        for ruta in (
+            "mis_equipos_equipos",
+            "mis_tickets_equipos",
+            "pedir_ayuda_equipos",
+        ):
+            respuesta = self.client.get(reverse(ruta))
+            self.assertEqual(respuesta.status_code, 200)
+            for enlace in prohibidos:
+                self.assertNotContains(respuesta, enlace)
+
+    def test_un_anonimo_no_entra_a_la_zona_del_solicitante(self):
+        for ruta in (
+            "mis_equipos_equipos",
+            "mis_tickets_equipos",
+            "pedir_ayuda_equipos",
+        ):
+            self.assertEqual(self.client.get(reverse(ruta)).status_code, 302)
+
+    # ---- El formulario -------------------------------------------------
+
+    def test_pedir_ayuda_de_un_equipo_registrado_no_pregunta_el_area(self):
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            data=self._datos(dispositivo=str(self.monitor_critico.pk)),
+        )
+        self.assertNotIn("area_destino", formulario.fields)
+        self.assertTrue(formulario.is_valid(), formulario.errors)
+
+    def test_el_ticket_sin_equipo_exige_elegir_area(self):
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            data=self._datos(equipo_descrito="Impresora de recepción"),
+        )
+        self.assertIn("area_destino", formulario.fields)
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("area_destino", formulario.errors)
+
+    def test_el_ticket_sin_equipo_se_pide_al_area_elegida(self):
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            data=self._datos(
+                equipo_descrito="Impresora de recepción",
+                ficha_o_inventario="F/123",
+                area_destino=str(self.u_biomedico.pk),
+            ),
+        )
+        self.assertTrue(formulario.is_valid(), formulario.errors)
+
+    def test_el_area_que_se_ofrece_son_las_tres_de_mantenimiento(self):
+        formulario = PedirAyudaForm(usuario=self.auxiliar)
+        ofrecidas = {
+            unidad.nombre_unidad
+            for unidad in formulario.fields["area_destino"].queryset
+        }
+        self.assertEqual(ofrecidas, set(AREAS_DE_MANTENIMIENTO))
+
+    def test_quien_pide_no_puede_elegir_la_criticidad(self):
+        self.assertNotIn("criticidad", PedirAyudaForm(usuario=self.auxiliar).fields)
+
+    def test_la_persona_asignada_debe_ser_del_area_destino(self):
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            data=self._datos(
+                dispositivo=str(self.monitor_critico.pk),
+                asignado_a=str(self.tecnico_soporte.pk),
+            ),
+        )
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("asignado_a", formulario.errors)
+
+    def test_elegir_la_persona_es_obligatorio(self):
+        # El diseno quito a proposito el "que lo tome quien pueda": un encargo
+        # que le aparece al area entera no tiene a nadie que responda por el.
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            data=self._datos(dispositivo=str(self.monitor_critico.pk), asignado_a=""),
+        )
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("asignado_a", formulario.errors)
+
+    def test_no_se_puede_pedir_ayuda_por_el_equipo_de_otro(self):
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            data=self._datos(dispositivo=str(self.equipo_ajeno.pk)),
+        )
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("dispositivo", formulario.errors)
+
+    def test_un_equipo_de_categoria_sin_area_no_se_puede_pedir(self):
+        # Review Focus 2, por el lado del formulario: lo dice, no crea un
+        # ticket que ningun area veria.
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            data=self._datos(dispositivo=str(self.equipo_sin_area.pk)),
+        )
+        self.assertFalse(formulario.is_valid())
+        self.assertTrue(formulario.non_field_errors())
+        self.assertEqual(TicketMantenimiento.objects.count(), 0)
+
+    # ---- El alta del ticket --------------------------------------------
+
+    def test_el_ticket_de_un_equipo_registrado_nace_con_la_criticidad_del_equipo(self):
+        ticket = crear_ticket(
+            self.auxiliar,
+            dispositivo=self.monitor_critico,
+            asignado_a=self.tecnico_biomedico,
+            problema="No enciende.",
+        )
+        self.assertEqual(ticket.criticidad, CriticidadDispositivo.ALTA)
+        self.assertEqual(ticket.area_destino, self.u_biomedico)
+        self.assertEqual(ticket.solicitante, self.auxiliar)
+        self.assertEqual(ticket.estado, EstadoTicket.PEDIDO)
+        self.assertEqual(
+            ticket.numero_ticket, f"TK-{timezone.localdate().year}-00001"
+        )
+
+    def test_el_ticket_sin_equipo_nace_sin_criticidad(self):
+        ticket = crear_ticket(
+            self.auxiliar,
+            equipo_descrito="Impresora de recepción",
+            ficha_o_inventario="F/123",
+            area_destino=self.u_soporte,
+            asignado_a=self.tecnico_soporte,
+            problema="No imprime.",
+        )
+        self.assertIsNone(ticket.criticidad)
+        self.assertEqual(ticket.area_destino, self.u_soporte)
+        self.assertEqual(ticket.equipo_descrito, "Impresora de recepción")
+
+    def test_el_numero_se_pide_dentro_de_la_transaccion_que_lo_inserta(self):
+        # Si el alta falla, el numero no se quema: el siguiente que pida sigue
+        # siendo el 1. Un hueco en la serie lo leen los reportes del periodo
+        # como un ticket perdido.
+        anio = timezone.localdate().year
+
+        with mock.patch.object(
+            TicketMantenimiento, "save", side_effect=ValueError("corte")
+        ):
+            with self.assertRaises(ValueError):
+                crear_ticket(
+                    self.auxiliar,
+                    dispositivo=self.monitor_critico,
+                    asignado_a=self.tecnico_biomedico,
+                    problema="No enciende.",
+                )
+
+        self.assertEqual(siguiente_correlativo(anio), 1)
+
+    def test_pedir_ayuda_crea_el_ticket_y_lleva_a_mis_tickets(self):
+        self.client.force_login(self.auxiliar)
+        respuesta = self.client.post(
+            reverse("pedir_ayuda_equipos"),
+            self._datos(dispositivo=str(self.monitor_critico.pk)),
+        )
+
+        self.assertRedirects(respuesta, reverse("mis_tickets_equipos"))
+        ticket = TicketMantenimiento.objects.get()
+        self.assertEqual(ticket.dispositivo, self.monitor_critico)
+        self.assertEqual(ticket.solicitante, self.auxiliar)
+        self.assertEqual(ticket.creado_por, self.auxiliar)
+        self.assertEqual(ticket.asignado_a, self.tecnico_biomedico)
+        self.assertEqual(ticket.area_destino, self.u_biomedico)
+
+    # ---- Mis tickets ----------------------------------------------------
+
+    def test_mis_tickets_no_muestra_los_de_otros(self):
+        mio = crear_ticket(
+            self.auxiliar,
+            dispositivo=self.monitor_critico,
+            asignado_a=self.tecnico_biomedico,
+            problema="No enciende.",
+        )
+        crear_ticket(
+            self.otro_usuario,
+            dispositivo=self.equipo_ajeno,
+            asignado_a=self.tecnico_biomedico,
+            problema="Tampoco enciende.",
+        )
+
+        self.client.force_login(self.auxiliar)
+        respuesta = self.client.get(reverse("mis_tickets_equipos"))
+        self.assertEqual(
+            {ticket.pk for ticket in respuesta.context["tickets"]}, {mio.pk}
+        )
+
+    def test_sigo_viendo_mi_ticket_aunque_el_equipo_cambie_de_responsable(self):
+        # Review Focus 4.
+        ticket = crear_ticket(
+            self.auxiliar,
+            dispositivo=self.monitor_critico,
+            asignado_a=self.tecnico_biomedico,
+            problema="No enciende.",
+        )
+
+        abierta = self.monitor_critico.asignaciones.get(fecha_fin__isnull=True)
+        abierta.fecha_fin = timezone.now()
+        abierta.save()
+        self._asignar(self.monitor_critico, self.empleado_otro)
+
+        self.client.force_login(self.auxiliar)
+        equipos = self.client.get(reverse("mis_equipos_equipos")).context["equipos"]
+        self.assertNotIn(self.monitor_critico.pk, {e.pk for e in equipos})
+
+        tickets = self.client.get(reverse("mis_tickets_equipos")).context["tickets"]
+        self.assertIn(ticket.pk, {t.pk for t in tickets})
+
+    def test_un_id_que_no_es_numero_se_rechaza_sin_reventar(self):
+        # Decidir que campos se preguntan obliga a leer el id antes de
+        # validar; filtrar por una llave primaria no numerica levanta
+        # ValueError, y un POST a mano no debe tumbar la pantalla.
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            data=self._datos(dispositivo="abc", area_destino="xyz"),
+        )
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("dispositivo", formulario.errors)

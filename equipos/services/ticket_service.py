@@ -1,13 +1,20 @@
 """Reglas de los tickets de mantenimiento y soporte.
 
-Por ahora el ruteo (a que area va un encargo segun el equipo) y la
-numeracion. Las transiciones y el enganche a la orden de trabajo llegan en las
-tareas siguientes de este mismo modulo.
+Por ahora el ruteo (a que area va un encargo segun el equipo), la numeracion,
+los equipos que una persona tiene a cargo y el alta del ticket. Las
+transiciones y el enganche a la orden de trabajo llegan en las tareas
+siguientes de este mismo modulo.
 """
 
 from django.db import transaction
+from django.utils import timezone
 
-from equipos.models import CorrelativoTicket, MovimientoTicket
+from equipos.models import (
+    CorrelativoTicket,
+    Dispositivo,
+    MovimientoTicket,
+    TicketMantenimiento,
+)
 
 # Correspondencia que siembra la migracion 0048. Es solo el punto de partida:
 # la verdad vive en `CategoriaEquipo.area_responsable`, que se corrige desde el
@@ -79,3 +86,78 @@ def anotar_movimiento(ticket, tipo, anterior, nuevo, hecho_por, motivo=""):
         motivo=motivo,
         hecho_por=hecho_por,
     )
+
+
+def equipos_a_cargo_de(user):
+    """Los equipos por los que responde esa persona, y solo esos.
+
+    Es la unica consulta de la zona del solicitante, y a proposito no pasa
+    por el inventario: parte de la asignacion abierta (la que no tiene
+    fecha_fin) y de que su responsable sea el Empleado enlazado al usuario.
+    Quien no tiene Empleado enlazado no tiene equipos a cargo y ve la zona
+    vacia; eso no lo deja fuera, porque todavia puede reportar un aparato que
+    no esta registrado.
+
+    Se filtra por el usuario y no por su area, de modo que entrar aqui nunca
+    muestre un equipo ajeno: esta zona es una puerta aparte, no una version
+    recortada del inventario.
+    """
+    if user is None or not user.is_authenticated:
+        return Dispositivo.objects.none()
+
+    return (
+        Dispositivo.objects.filter(
+            asignaciones__fecha_fin__isnull=True,
+            asignaciones__responsable__usuario=user,
+        )
+        .select_related("tipo", "marca", "modelo")
+        .distinct()
+    )
+
+
+def crear_ticket(
+    solicitante,
+    dispositivo=None,
+    equipo_descrito="",
+    ficha_o_inventario="",
+    area_destino=None,
+    asignado_a=None,
+    problema="",
+):
+    """Saca el turno: numera el encargo y lo inserta, todo de una vez.
+
+    Con equipo registrado el destino y la criticidad salen del equipo, no de
+    quien pide: el area de su categoria y la criticidad que ya tiene fijada.
+    Sin equipo registrado el area la elige quien pide -es lo unico que puede
+    saber- y la criticidad nace nula, para que la ponga quien acepte.
+
+    El numero se pide dentro de la misma transaccion que inserta: si el alta
+    fallara despues de pedirlo, el correlativo quedaria consumido y la serie
+    con un hueco, que los reportes del periodo leen como un ticket perdido.
+    """
+    if dispositivo is not None:
+        area_destino = area_que_atiende(dispositivo)
+        criticidad = dispositivo.criticidad
+    else:
+        criticidad = None
+
+    hoy = timezone.localdate()
+
+    with transaction.atomic():
+        ticket = TicketMantenimiento(
+            dispositivo=dispositivo,
+            equipo_descrito=equipo_descrito,
+            ficha_o_inventario=ficha_o_inventario,
+            area_destino=area_destino,
+            asignado_a=asignado_a,
+            criticidad=criticidad,
+            problema=problema,
+            solicitante=solicitante,
+            creado_por=solicitante,
+            fecha_solicitud=hoy,
+            anio=hoy.year,
+            correlativo=siguiente_correlativo(hoy.year),
+        )
+        ticket.save()
+
+    return ticket

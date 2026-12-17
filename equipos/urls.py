@@ -341,4 +341,20 @@ urlpatterns = [
         views.sugerir_actividades,
         name='sugerir_actividades_equipos'
     ),
+    # Zona del solicitante: fuera del permiso del inventario a proposito.
+    path(
+        'mis-equipos/',
+        views.mis_equipos,
+        name='mis_equipos_equipos'
+    ),
+    path(
+        'mis-tickets/',
+        views.mis_tickets,
+        name='mis_tickets_equipos'
+    ),
+    path(
+        'pedir-ayuda/',
+        views.pedir_ayuda,
+        name='pedir_ayuda_equipos'
+    ),
 ]

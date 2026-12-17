@@ -9,10 +9,16 @@ from core.constants.choices_constants import AlcanceUsuario, EstadoRegistro
 from core.validators.image_validator import validar_imagen_basica
 from expediente.models import ExpedienteUbicacion
 from rrhh.models import Empleado
+from servicio.models import Unidad
 from usuario.models import PerfilUnidad
 
 from .permisos import areas_visibles, puede_actuar_sobre_dispositivo
-from .services.area_service import areas_hermanas, usuarios_en_areas
+from .services.area_service import (
+    AREAS_DE_MANTENIMIENTO,
+    areas_hermanas,
+    usuarios_en_areas,
+)
+from .services.ticket_service import area_que_atiende, equipos_a_cargo_de
 
 from .models import (
     ActividadEnOrdenTrabajo,
@@ -2368,3 +2374,195 @@ class RealizarVisitaForm(forms.Form):
             )
 
         return fecha
+
+
+class PedirAyudaForm(forms.Form):
+    """La solicitud de ayuda, tal como la ve quien no repara nada.
+
+    Es un formulario suelto y no un ModelForm del ticket porque lo que se
+    pregunta no coincide con lo que se guarda: el area y la criticidad del
+    ticket no siempre se preguntan, y el turno, el anio y el correlativo no se
+    preguntan nunca. El alta la hace `crear_ticket`.
+
+    Tres reglas del diseno viven aqui:
+
+    - El equipo que se puede elegir es solo el que la persona tiene a cargo.
+      Esta zona no es un inventario recortado: no hay forma de nombrar desde
+      aqui el equipo de otro.
+    - El area se pregunta solo cuando no hay equipo registrado. Con equipo
+      sale de su categoria, porque quien pide no tiene por que saber quien
+      arregla que, y preguntarselo seria dejar que un encargo se rutee mal.
+    - La criticidad no aparece. Con equipo se hereda la suya y sin equipo la
+      fija quien acepta, que es quien puede juzgar cuanto urge.
+    """
+
+    dispositivo = forms.ModelChoiceField(
+        queryset=Dispositivo.objects.none(),
+        required=False,
+        label="Equipo registrado",
+        empty_label="No está registrado / no aparece",
+        widget=forms.Select(attrs={"class": "formularioCampo-select"}),
+    )
+    equipo_descrito = forms.CharField(
+        max_length=150,
+        required=False,
+        label="Equipo (escrito)",
+        widget=forms.TextInput(
+            attrs={
+                "class": "formularioCampo-text",
+                "placeholder": "Nombre del equipo, si no está registrado",
+                "maxlength": 150,
+            },
+        ),
+    )
+    ficha_o_inventario = forms.CharField(
+        max_length=60,
+        required=False,
+        label="Ficha o inventario",
+        help_text="Opcional: el número que tenga pegado el equipo.",
+        widget=forms.TextInput(
+            attrs={"class": "formularioCampo-text", "maxlength": 60},
+        ),
+    )
+    area_destino = forms.ModelChoiceField(
+        queryset=Unidad.objects.none(),
+        label="¿A quién le pide ayuda?",
+        empty_label="Seleccione el área",
+        widget=forms.Select(attrs={"class": "formularioCampo-select"}),
+    )
+    asignado_a = forms.ModelChoiceField(
+        queryset=User.objects.none(),
+        label="¿Quién le puede ayudar?",
+        empty_label="Seleccione a la persona",
+        widget=forms.Select(attrs={"class": "formularioCampo-select"}),
+        help_text="En mantenimiento rotan: si no está, el área puede pasarlo a otra persona.",
+    )
+    problema = forms.CharField(
+        label="¿Qué le pasa al equipo?",
+        widget=forms.Textarea(
+            attrs={
+                "class": "formularioCampo-text no-resize",
+                "rows": 4,
+                "placeholder": "Describa la falla con sus palabras",
+            },
+        ),
+    )
+
+    def __init__(self, *args, usuario=None, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        self.fields["dispositivo"].queryset = equipos_a_cargo_de(usuario)
+        self.fields["dispositivo"].label_from_instance = _nombre_de_equipo
+
+        elegido = self._dispositivo_elegido()
+
+        if elegido is not None:
+            # Con equipo registrado el area sale de su categoria. El campo no
+            # se deja deshabilitado sino fuera: si siguiera en el formulario,
+            # un POST a mano podria mandar el encargo al area equivocada.
+            del self.fields["area_destino"]
+            # Describir a mano un equipo que si existe es contradiccion, y el
+            # modelo la rechaza; aqui se quita el campo para no pedir dos
+            # veces lo mismo.
+            del self.fields["equipo_descrito"]
+            area = area_que_atiende(elegido)
+        else:
+            self.fields["area_destino"].queryset = Unidad.objects.filter(
+                nombre_unidad__in=AREAS_DE_MANTENIMIENTO
+            ).order_by("nombre_unidad")
+            area = self._area_elegida()
+
+        self.area_destino_efectiva = area
+
+        # La lista de personas depende del area, asi que hasta que no hay area
+        # nace vacia: elegir a alguien de otra area dejaria el encargo donde
+        # nadie lo mira.
+        if area is not None:
+            self.fields["asignado_a"].queryset = (
+                User.objects.filter(
+                    is_active=True,
+                    pk__in=usuarios_en_areas([area.nombre_unidad]),
+                )
+                .distinct()
+                .order_by("first_name", "username")
+            )
+
+        self.fields["asignado_a"].label_from_instance = _nombre_de_usuario
+
+    def _dispositivo_elegido(self):
+        """El equipo que viene en los datos, si es uno de los suyos.
+
+        Se resuelve antes de validar porque de el dependen que campos se
+        preguntan. Un id ajeno o inventado se ignora aqui y lo rechaza
+        despues la validacion normal del campo.
+
+        Enviado el formulario manda lo enviado y nunca el inicial: la pagina
+        se abre con el equipo preseleccionado desde "mis equipos", y si el
+        inicial siguiera contando, quien cambie a "no está registrado" veria
+        reaparecer el equipo que acaba de descartar.
+        """
+        valor = self.data.get("dispositivo")
+
+        if not self.is_bound:
+            valor = self.initial.get("dispositivo")
+
+        if not str(valor or "").isdigit():
+            return None
+
+        return self.fields["dispositivo"].queryset.filter(pk=valor).first()
+
+    def _area_elegida(self):
+        valor = self.data.get("area_destino")
+
+        if not self.is_bound:
+            valor = self.initial.get("area_destino")
+
+        # Un valor que no es un id se descarta sin consultar: filtrar por una
+        # llave primaria no numerica revienta con ValueError, y un POST a mano
+        # no debe poder tumbar la pantalla.
+        if not str(valor or "").isdigit():
+            return None
+
+        return self.fields["area_destino"].queryset.filter(pk=valor).first()
+
+    def clean_equipo_descrito(self):
+        return (self.cleaned_data.get("equipo_descrito") or "").strip()
+
+    def clean(self):
+        datos = super().clean()
+        dispositivo = datos.get("dispositivo")
+
+        if dispositivo is None and not datos.get("equipo_descrito"):
+            self.add_error(
+                "equipo_descrito",
+                "Escriba el nombre del equipo si no está registrado.",
+            )
+
+        # Con la categoria sin clasificar no hay area a donde mandarlo, y la
+        # lista de personas queda vacia: culpar a quien pide de no elegir a
+        # nadie seria pedirle que arregle algo que no esta en su mano. Se dice
+        # la causa real, como en el alta sin responsables del area.
+        if dispositivo is not None and self.area_destino_efectiva is None:
+            self.add_error(
+                None,
+                "Ese equipo pertenece a una categoría que todavía no tiene área "
+                "responsable, así que la solicitud no llegaría a nadie. Avise a "
+                "Equipos para que le asignen el área a esa categoría.",
+            )
+
+        return datos
+
+
+def _nombre_de_equipo(dispositivo):
+    """Como se lee un equipo para quien no trabaja en el inventario.
+
+    Tipo, marca y modelo, que es por lo que la gente reconoce su aparato. El
+    numero de serie y la ficha no se ponen aqui a proposito: el desplegable es
+    para elegir, no para consultar el inventario.
+    """
+    partes = [dispositivo.tipo.nombre, dispositivo.marca.nombre]
+
+    if dispositivo.modelo_id:
+        partes.append(dispositivo.modelo.nombre)
+
+    return " - ".join(partes)
