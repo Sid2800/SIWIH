@@ -175,7 +175,7 @@ def crear_ticket(
 
 
 def turno_de(ticket):
-    """Que tan lejos esta un ticket de que lo atiendan, y que se atiende ahora.
+    """Que tan lejos esta un ticket de que lo atiendan, y cual fue el ultimo turno tomado.
 
     Devuelve `{"delante": int, "atendiendo": TicketMantenimiento | None}`.
 
@@ -217,15 +217,16 @@ def turno_de(ticket):
         estado=EstadoTicket.PEDIDO,
     ).count()
 
-    # No hay fecha de aceptacion en el ticket: el aceptado de numero mas alto
-    # es el que se tomo ultimo, porque la cola se acepta de arriba hacia abajo
-    # y los numeros crecen con el tiempo.
+    # El ultimo turno que alguien tomo en el area, no "el que se atiende": con
+    # varios tecnicos trabajando en paralelo no hay un unico ticket en curso.
+    # Sin fecha de aceptacion (aun no la llena nadie) no se afirma nada.
     atendiendo = (
         TicketMantenimiento.objects.filter(
             area_destino_id=ticket.area_destino_id,
             estado=EstadoTicket.ACEPTADO,
+            fecha_aceptado__isnull=False,
         )
-        .order_by("-anio", "-correlativo")
+        .order_by("-fecha_aceptado", "-id")
         .first()
     )
 

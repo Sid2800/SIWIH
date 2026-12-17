@@ -78,7 +78,7 @@
                             {% endif %}
                             {% if ticket.turno.atendiendo %}
                                 <small class="equipos-mantenimiento__nota">
-                                    Se atiende ahora: {{ ticket.turno.atendiendo.numero_ticket }}
+                                    Último turno tomado en su área: {{ ticket.turno.atendiendo.numero_ticket }}
                                 </small>
                             {% endif %}
                         {% else %}

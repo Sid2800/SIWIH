@@ -5017,31 +5017,65 @@ class ZonaDelSolicitanteTests(TestCase):
 
         self.assertEqual(turno_de(mio)["delante"], 0)
 
-    def test_un_ticket_aceptado_no_va_delante_porque_ya_se_esta_atendiendo(self):
+    def _aceptar(self, ticket, hace_minutos):
+        """Marca el ticket como aceptado hace tantos minutos (lo que hara Task 7)."""
+        TicketMantenimiento.objects.filter(pk=ticket.pk).update(
+            estado=EstadoTicket.ACEPTADO,
+            fecha_aceptado=timezone.now() - datetime.timedelta(minutes=hace_minutos),
+        )
+
+    def test_un_ticket_aceptado_no_va_delante_porque_ya_lo_tomaron(self):
         mio = self._pedir(CriticidadDispositivo.MEDIA)
         aceptado = self._pedir(CriticidadDispositivo.ALTA)
-        TicketMantenimiento.objects.filter(pk=aceptado.pk).update(
-            estado=EstadoTicket.ACEPTADO
-        )
+        self._aceptar(aceptado, 5)
 
         turno = turno_de(mio)
         self.assertEqual(turno["delante"], 0)
         self.assertEqual(turno["atendiendo"], aceptado)
 
-    def test_sin_aceptados_no_hay_nadie_atendiendose(self):
+    def test_sin_aceptados_no_hay_ultimo_turno_tomado(self):
         mio = self._pedir(CriticidadDispositivo.MEDIA)
         self.assertIsNone(turno_de(mio)["atendiendo"])
 
-    def test_lo_que_se_atiende_es_lo_aceptado_mas_reciente_de_mi_area(self):
+    def test_un_aceptado_sin_fecha_no_se_afirma_como_ultimo_turno(self):
+        # Mientras nadie llene la fecha, callar es mas honesto que nombrar
+        # un numero que quiza no sea el ultimo.
         mio = self._pedir(CriticidadDispositivo.MEDIA)
-        viejo = self._pedir(CriticidadDispositivo.BAJA)
-        nuevo = self._pedir(CriticidadDispositivo.BAJA)
-        de_otra_area = self._pedir(CriticidadDispositivo.BAJA, area=self.u_soporte)
-        TicketMantenimiento.objects.filter(
-            pk__in=[viejo.pk, nuevo.pk, de_otra_area.pk]
-        ).update(estado=EstadoTicket.ACEPTADO)
+        sin_fecha = self._pedir(CriticidadDispositivo.BAJA)
+        TicketMantenimiento.objects.filter(pk=sin_fecha.pk).update(
+            estado=EstadoTicket.ACEPTADO
+        )
+        self.assertIsNone(turno_de(mio)["atendiendo"])
 
-        self.assertEqual(turno_de(mio)["atendiendo"], nuevo)
+    def test_el_ultimo_turno_tomado_es_el_mas_reciente_no_el_de_numero_mas_alto(self):
+        mio = self._pedir(CriticidadDispositivo.MEDIA)
+        bajo = self._pedir(CriticidadDispositivo.BAJA)
+        alto = self._pedir(CriticidadDispositivo.ALTA)
+        self.assertGreater(alto.correlativo, bajo.correlativo)
+        self._aceptar(alto, 30)  # se acepto primero
+        self._aceptar(bajo, 5)  # y despues este, de numero menor
+
+        self.assertEqual(turno_de(mio)["atendiendo"], bajo)
+
+    def test_el_ultimo_turno_tomado_es_solo_de_mi_area(self):
+        mio = self._pedir(CriticidadDispositivo.MEDIA)
+        de_otra_area = self._pedir(CriticidadDispositivo.BAJA, area=self.u_soporte)
+        self._aceptar(de_otra_area, 1)
+        self.assertIsNone(turno_de(mio)["atendiendo"])
+
+    def test_un_ticket_del_anio_anterior_va_delante_aunque_su_correlativo_sea_mayor(self):
+        # Rama `anio__lt`: el correlativo reinicia cada enero, asi que el
+        # numero 00009 de diciembre pasado va antes que el 00001 de este anio.
+        viejo = self._pedir(CriticidadDispositivo.MEDIA)
+        mio = self._pedir(CriticidadDispositivo.MEDIA)
+        TicketMantenimiento.objects.filter(pk=viejo.pk).update(
+            anio=mio.anio - 1, correlativo=mio.correlativo + 8
+        )
+        mio.refresh_from_db()
+
+        self.assertEqual(turno_de(mio)["delante"], 1)
+        viejo.refresh_from_db()
+        self.assertEqual(turno_de(viejo)["delante"], 0)
 
     def test_los_sin_criticidad_van_delante_de_los_clasificados(self):
         # Quedan en su propio bloque arriba, como en la cola de quien atiende:
@@ -5061,13 +5095,23 @@ class ZonaDelSolicitanteTests(TestCase):
         self.assertEqual(turno_de(primero)["delante"], 0)
         self.assertEqual(turno_de(segundo)["delante"], 1)
 
-    def test_el_turno_se_resuelve_con_una_sola_consulta(self):
-        for _ in range(5):
-            self._pedir(CriticidadDispositivo.MEDIA)
+    def test_el_costo_del_turno_no_crece_con_el_tamano_de_la_cola(self):
+        # Lo que importa del "un solo COUNT": que la cola de 30 cueste lo
+        # mismo que la de 2 y no se recorra en Python.
         mio = self._pedir(CriticidadDispositivo.MEDIA)
-
-        with self.assertNumQueries(2):  # el conteo y el aceptado mas reciente
+        self._pedir(CriticidadDispositivo.ALTA)
+        with CaptureQueriesContext(connection) as corta:
             turno_de(mio)
+
+        for _ in range(30):
+            self._pedir(CriticidadDispositivo.ALTA)
+        with CaptureQueriesContext(connection) as larga:
+            turno = turno_de(mio)
+
+        self.assertEqual(turno["delante"], 31)
+        self.assertEqual(len(corta), len(larga))
+        conteos = [q for q in larga.captured_queries if "COUNT(" in q["sql"]]
+        self.assertEqual(len(conteos), 1)
 
     def test_mis_tickets_dice_el_turno_y_que_puede_retroceder(self):
         self._pedir(CriticidadDispositivo.ALTA, solicitante=self.otro_usuario)

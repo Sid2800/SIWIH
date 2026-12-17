@@ -2529,6 +2529,15 @@ class TicketMantenimiento(models.Model):
         verbose_name="Orden de trabajo",
     )
     motivo_rechazo = models.TextField(blank=True, verbose_name="Motivo del rechazo")
+    # Cuando alguien tomo el encargo. Lo llena `aceptar_ticket`; es lo unico
+    # que permite decir cual fue el ultimo turno tomado de un area, porque el
+    # numero del ticket no dice cuando se acepto (se acepta por criticidad).
+    fecha_aceptado = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+        verbose_name="Fecha en que se aceptó",
+    )
     fecha_creado = models.DateTimeField(auto_now_add=True)
     creado_por = models.ForeignKey(
         User,
