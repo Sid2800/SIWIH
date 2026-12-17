@@ -62,6 +62,7 @@ from .services.ticket_service import (
     crear_ticket,
     equipos_a_cargo_de,
     siguiente_correlativo,
+    turno_de,
 )
 from .forms import (
     ColoresOrdenadosField,
@@ -4943,3 +4944,147 @@ class ZonaDelSolicitanteTests(TestCase):
         self.assertIn(self.tecnico_soporte, ofrecidas)
         # Quien no es de ninguna de las tres areas no se ofrece nunca.
         self.assertNotIn(self.auxiliar, ofrecidas)
+
+    # ---- El turno -------------------------------------------------------
+
+    def _pedir(self, criticidad, area=None, solicitante=None):
+        """Un ticket pedido sin equipo, con la criticidad que le toque.
+
+        Sin equipo la criticidad nace nula, que es justo como la fija despues
+        quien acepta; aqui se pone a mano para armar la cola.
+        """
+        ticket = crear_ticket(
+            solicitante or self.auxiliar,
+            equipo_descrito="Equipo de prueba",
+            area_destino=area or self.u_biomedico,
+            asignado_a=self.tecnico_biomedico,
+            problema="Falla.",
+        )
+        TicketMantenimiento.objects.filter(pk=ticket.pk).update(criticidad=criticidad)
+        ticket.refresh_from_db()
+        return ticket
+
+    def test_el_turno_cuenta_los_pendientes_del_area_que_van_delante(self):
+        self._pedir(CriticidadDispositivo.ALTA)
+        self._pedir(CriticidadDispositivo.MEDIA)
+        mio = self._pedir(CriticidadDispositivo.MEDIA)
+        self._pedir(CriticidadDispositivo.MEDIA)  # llego despues: va detras
+        self._pedir(CriticidadDispositivo.BAJA)  # menos critico: va detras
+
+        self.assertEqual(turno_de(mio)["delante"], 2)
+
+    def test_el_primero_de_la_cola_no_tiene_a_nadie_delante(self):
+        primero = self._pedir(CriticidadDispositivo.ALTA)
+        self._pedir(CriticidadDispositivo.BAJA)
+        self.assertEqual(turno_de(primero)["delante"], 0)
+
+    def test_un_ticket_mas_critico_me_hace_retroceder(self):
+        mio = self._pedir(CriticidadDispositivo.MEDIA)
+        antes = turno_de(mio)["delante"]
+
+        self._pedir(CriticidadDispositivo.ALTA, solicitante=self.otro_usuario)
+
+        self.assertGreater(turno_de(mio)["delante"], antes)
+
+    def test_un_ticket_menos_critico_no_me_hace_retroceder(self):
+        mio = self._pedir(CriticidadDispositivo.MEDIA)
+        antes = turno_de(mio)["delante"]
+
+        self._pedir(CriticidadDispositivo.BAJA, solicitante=self.otro_usuario)
+
+        self.assertEqual(turno_de(mio)["delante"], antes)
+
+    def test_los_tickets_de_otra_area_no_cuentan_en_mi_turno(self):
+        mio = self._pedir(CriticidadDispositivo.MEDIA)
+        self._pedir(CriticidadDispositivo.ALTA, area=self.u_soporte)
+
+        self.assertEqual(turno_de(mio)["delante"], 0)
+
+    def test_el_turno_no_cuenta_los_resueltos_ni_los_retirados(self):
+        mio = self._pedir(CriticidadDispositivo.MEDIA)
+        resuelto = self._pedir(CriticidadDispositivo.ALTA)
+        retirado = self._pedir(CriticidadDispositivo.ALTA)
+        rechazado = self._pedir(CriticidadDispositivo.ALTA)
+        TicketMantenimiento.objects.filter(pk=resuelto.pk).update(
+            estado=EstadoTicket.RESUELTO
+        )
+        TicketMantenimiento.objects.filter(pk=retirado.pk).update(
+            estado=EstadoTicket.RETIRADO
+        )
+        TicketMantenimiento.objects.filter(pk=rechazado.pk).update(
+            estado=EstadoTicket.RECHAZADO
+        )
+
+        self.assertEqual(turno_de(mio)["delante"], 0)
+
+    def test_un_ticket_aceptado_no_va_delante_porque_ya_se_esta_atendiendo(self):
+        mio = self._pedir(CriticidadDispositivo.MEDIA)
+        aceptado = self._pedir(CriticidadDispositivo.ALTA)
+        TicketMantenimiento.objects.filter(pk=aceptado.pk).update(
+            estado=EstadoTicket.ACEPTADO
+        )
+
+        turno = turno_de(mio)
+        self.assertEqual(turno["delante"], 0)
+        self.assertEqual(turno["atendiendo"], aceptado)
+
+    def test_sin_aceptados_no_hay_nadie_atendiendose(self):
+        mio = self._pedir(CriticidadDispositivo.MEDIA)
+        self.assertIsNone(turno_de(mio)["atendiendo"])
+
+    def test_lo_que_se_atiende_es_lo_aceptado_mas_reciente_de_mi_area(self):
+        mio = self._pedir(CriticidadDispositivo.MEDIA)
+        viejo = self._pedir(CriticidadDispositivo.BAJA)
+        nuevo = self._pedir(CriticidadDispositivo.BAJA)
+        de_otra_area = self._pedir(CriticidadDispositivo.BAJA, area=self.u_soporte)
+        TicketMantenimiento.objects.filter(
+            pk__in=[viejo.pk, nuevo.pk, de_otra_area.pk]
+        ).update(estado=EstadoTicket.ACEPTADO)
+
+        self.assertEqual(turno_de(mio)["atendiendo"], nuevo)
+
+    def test_los_sin_criticidad_van_delante_de_los_clasificados(self):
+        # Quedan en su propio bloque arriba, como en la cola de quien atiende:
+        # necesitan triage antes de poder ordenarse, y esconderlos al fondo
+        # los dejaria sin atender.
+        sin_clasificar = self._pedir(None)
+        mio = self._pedir(CriticidadDispositivo.ALTA)
+
+        self.assertEqual(turno_de(mio)["delante"], 1)
+        self.assertEqual(turno_de(sin_clasificar)["delante"], 0)
+
+    def test_entre_los_sin_criticidad_se_va_por_numero(self):
+        primero = self._pedir(None)
+        segundo = self._pedir(None)
+        self._pedir(CriticidadDispositivo.ALTA)  # clasificado: va detras
+
+        self.assertEqual(turno_de(primero)["delante"], 0)
+        self.assertEqual(turno_de(segundo)["delante"], 1)
+
+    def test_el_turno_se_resuelve_con_una_sola_consulta(self):
+        for _ in range(5):
+            self._pedir(CriticidadDispositivo.MEDIA)
+        mio = self._pedir(CriticidadDispositivo.MEDIA)
+
+        with self.assertNumQueries(2):  # el conteo y el aceptado mas reciente
+            turno_de(mio)
+
+    def test_mis_tickets_dice_el_turno_y_que_puede_retroceder(self):
+        self._pedir(CriticidadDispositivo.ALTA, solicitante=self.otro_usuario)
+        mio = self._pedir(CriticidadDispositivo.MEDIA)
+
+        self.client.force_login(self.auxiliar)
+        respuesta = self.client.get(reverse("mis_tickets_equipos"))
+
+        self.assertEqual(respuesta.context["turnos"][mio.pk]["delante"], 1)
+        self.assertContains(respuesta, "puede retroceder")
+
+    def test_mis_tickets_no_ensena_nada_de_los_tickets_ajenos(self):
+        self._pedir(CriticidadDispositivo.ALTA, solicitante=self.otro_usuario)
+        self._pedir(CriticidadDispositivo.MEDIA)
+
+        self.client.force_login(self.auxiliar)
+        respuesta = self.client.get(reverse("mis_tickets_equipos"))
+
+        self.assertNotContains(respuesta, "BETO")
+        self.assertNotContains(respuesta, "zz_zona_otro")

@@ -7,12 +7,14 @@ siguientes de este mismo modulo.
 """
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from equipos.models import (
     CorrelativoTicket,
     Dispositivo,
     EstadoDispositivo,
+    EstadoTicket,
     MovimientoTicket,
     TicketMantenimiento,
 )
@@ -170,3 +172,61 @@ def crear_ticket(
         ticket.save()
 
     return ticket
+
+
+def turno_de(ticket):
+    """Que tan lejos esta un ticket de que lo atiendan, y que se atiende ahora.
+
+    Devuelve `{"delante": int, "atendiendo": TicketMantenimiento | None}`.
+
+    A diferencia del turno de un banco, esta cola no es de llegada sino de
+    criticidad: un ticket que entra despues pero detiene un servicio pasa
+    adelante, y por eso el `delante` de quien ya esperaba puede SUBIR. Es lo
+    previsto, no un error, y la pantalla de quien pide lo dice con todas sus
+    letras.
+
+    El orden es el de la cola de quien atiende: primero los que aun no tienen
+    criticidad (necesitan triage antes de poder ordenarse; esconderlos al
+    fondo los dejaria sin atender), luego de mayor a menor criticidad y,
+    dentro de la misma, por numero (anio y correlativo). Se cuenta con una
+    sola consulta y no recorriendo la tabla, porque la pantalla la carga cada
+    solicitante cada vez que entra.
+
+    Solo cuentan los PEDIDO del mismo area destino: lo aceptado ya esta en
+    manos de alguien, y lo resuelto, rechazado o retirado ya no espera.
+    """
+    antes_por_numero = Q(anio__lt=ticket.anio) | Q(
+        anio=ticket.anio, correlativo__lt=ticket.correlativo
+    )
+
+    if ticket.criticidad is None:
+        # Entre los sin clasificar solo manda el numero.
+        delante_de_mi = Q(criticidad__isnull=True) & antes_por_numero
+    else:
+        # `criticidad__gt` no acepta nulos en SQL: los sin clasificar se
+        # nombran aparte, porque tienen que ir delante y no desaparecer.
+        delante_de_mi = (
+            Q(criticidad__isnull=True)
+            | Q(criticidad__gt=ticket.criticidad)
+            | (Q(criticidad=ticket.criticidad) & antes_por_numero)
+        )
+
+    delante = TicketMantenimiento.objects.filter(
+        delante_de_mi,
+        area_destino_id=ticket.area_destino_id,
+        estado=EstadoTicket.PEDIDO,
+    ).count()
+
+    # No hay fecha de aceptacion en el ticket: el aceptado de numero mas alto
+    # es el que se tomo ultimo, porque la cola se acepta de arriba hacia abajo
+    # y los numeros crecen con el tiempo.
+    atendiendo = (
+        TicketMantenimiento.objects.filter(
+            area_destino_id=ticket.area_destino_id,
+            estado=EstadoTicket.ACEPTADO,
+        )
+        .order_by("-anio", "-correlativo")
+        .first()
+    )
+
+    return {"delante": delante, "atendiendo": atendiendo}

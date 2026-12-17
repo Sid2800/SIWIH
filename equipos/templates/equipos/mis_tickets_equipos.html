@@ -27,9 +27,12 @@
     </div>
 
     <p class="equipos-mantenimiento__nota">
-        Cada solicitud lleva un número de turno. Se atienden por criticidad,
-        así que un turno posterior puede pasar adelante si el equipo detiene un
-        servicio.
+        Cada solicitud lleva un número de turno, pero las solicitudes no se
+        atienden por orden de llegada sino por criticidad. Por eso la cantidad
+        de solicitudes que van delante de la suya puede retroceder: si entra
+        una más crítica que la suya, pasa adelante y su turno sube, aunque
+        usted haya pedido primero. No se perdió su solicitud: sigue en la cola
+        de su área y se atiende en cuanto le toca.
     </p>
 
     <table class="equipos-listado__tabla">
@@ -40,6 +43,7 @@
                 <th>Equipo</th>
                 <th>Se le pidió a</th>
                 <th>Estado</th>
+                <th>Su turno</th>
             </tr>
         </thead>
         <tbody>
@@ -65,10 +69,26 @@
                         </small>
                     </td>
                     <td>{{ ticket.get_estado_display }}</td>
+                    <td>
+                        {% if ticket.turno %}
+                            {% if ticket.turno.delante == 0 %}
+                                Sigue usted
+                            {% else %}
+                                {{ ticket.turno.delante }} por delante
+                            {% endif %}
+                            {% if ticket.turno.atendiendo %}
+                                <small class="equipos-mantenimiento__nota">
+                                    Se atiende ahora: {{ ticket.turno.atendiendo.numero_ticket }}
+                                </small>
+                            {% endif %}
+                        {% else %}
+                            &mdash;
+                        {% endif %}
+                    </td>
                 </tr>
             {% empty %}
                 <tr>
-                    <td colspan="5" class="equipos-mantenimiento__vacio">
+                    <td colspan="6" class="equipos-mantenimiento__vacio">
                         Todavía no ha pedido ayuda por ningún equipo.
                     </td>
                 </tr>

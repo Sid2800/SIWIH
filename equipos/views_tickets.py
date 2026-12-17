@@ -13,8 +13,8 @@ from django.shortcuts import redirect, render
 
 from .decorators import exige_pedir_ayuda
 from .forms import PedirAyudaForm
-from .models import TicketMantenimiento
-from .services.ticket_service import crear_ticket, equipos_a_cargo_de
+from .models import EstadoTicket, TicketMantenimiento
+from .services.ticket_service import crear_ticket, equipos_a_cargo_de, turno_de
 from .view_helpers import registrar_errores_vista
 
 
@@ -45,16 +45,30 @@ def mis_tickets(request):
     seguir viendo en que va. Esa es justamente la pregunta que esta zona
     existe para contestar, porque hoy se contesta por telefono o no se
     contesta.
+
+    El turno solo se calcula para lo que sigue esperando: un encargo aceptado
+    o cerrado ya no tiene a nadie delante, y mostrarle un numero seria
+    inventar una espera.
     """
-    tickets = (
+    tickets = list(
         TicketMantenimiento.objects.filter(solicitante=request.user)
         .select_related("dispositivo__tipo", "dispositivo__marca", "area_destino", "asignado_a")
     )
+    turnos = {
+        ticket.pk: turno_de(ticket)
+        for ticket in tickets
+        if ticket.estado == EstadoTicket.PEDIDO
+    }
+
+    # La plantilla no puede indexar un diccionario con una variable: el turno
+    # viaja tambien en el ticket para poder escribirlo en su propia fila.
+    for ticket in tickets:
+        ticket.turno = turnos.get(ticket.pk)
 
     return render(
         request,
         "equipos/mis_tickets_equipos.html",
-        {"tickets": tickets},
+        {"tickets": tickets, "turnos": turnos},
     )
 
 
