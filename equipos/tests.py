@@ -10,10 +10,12 @@ los decoradores.
 import datetime
 import importlib
 import json
+from unittest import mock
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
+from django.db.models import QuerySet
 from django.db.models import ProtectedError
 from django.db.utils import IntegrityError
 from django.test import TestCase
@@ -74,6 +76,7 @@ from .models import (
     ModalidadProcedencia,
     EquipoEnOrdenTrabajo,
     EstadoOrdenTrabajo,
+    CorrelativoTicket,
     EstadoTicket,
     EstadoVisitaPreventiva,
     ClaseMantenimiento,
@@ -4199,6 +4202,21 @@ class TicketMantenimientoTests(TestCase):
     def test_los_numeros_no_se_repiten_al_pedirlos_en_serie(self):
         numeros = [siguiente_correlativo(2030) for _ in range(5)]
         self.assertEqual(numeros, [1, 2, 3, 4, 5])
+
+    def test_el_correlativo_se_pide_con_la_fila_bloqueada(self):
+        # En SQLite Django descarta FOR UPDATE sin avisar, asi que el SQL
+        # capturado no sirve: se fija la llamada. Si un refactor quita el
+        # bloqueo, esta prueba falla aunque la serie siga saliendo correcta.
+        real = QuerySet.select_for_update
+        pedidos = []
+
+        def espia(queryset, *args, **kwargs):
+            pedidos.append(queryset.model)
+            return real(queryset, *args, **kwargs)
+
+        with mock.patch.object(QuerySet, "select_for_update", espia):
+            siguiente_correlativo(2031)
+        self.assertIn(CorrelativoTicket, pedidos)
 
     def test_dos_tickets_no_pueden_compartir_numero(self):
         # La garantia real es el constraint de la base, no el bloqueo.

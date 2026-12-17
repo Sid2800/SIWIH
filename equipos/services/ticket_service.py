@@ -47,6 +47,12 @@ def siguiente_correlativo(anio):
     que la segunda espere a la primera. El bloqueo evita que el error llegue a
     un usuario; lo que hace imposible un duplicado es el constraint
     `equipo_ticket_correlativo_unico` de la tabla de tickets.
+
+    El llamador debe pedir el numero dentro de la misma transaccion que
+    inserta el ticket: esta funcion cierra su `atomic` al volver, de modo que
+    si el alta falla despues el numero se quema (hueco en la serie) y, si se
+    reutiliza un numero ya entregado, el constraint responde con un
+    IntegrityError crudo y no con un ValidationError.
     """
     with transaction.atomic():
         CorrelativoTicket.objects.get_or_create(anio=anio)
