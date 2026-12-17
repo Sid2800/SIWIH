@@ -7,7 +7,7 @@ tareas siguientes de este mismo modulo.
 
 from django.db import transaction
 
-from equipos.models import CorrelativoTicket
+from equipos.models import CorrelativoTicket, MovimientoTicket
 
 # Correspondencia que siembra la migracion 0048. Es solo el punto de partida:
 # la verdad vive en `CategoriaEquipo.area_responsable`, que se corrige desde el
@@ -60,3 +60,22 @@ def siguiente_correlativo(anio):
         fila.ultimo += 1
         fila.save(update_fields=["ultimo"])
         return fila.ultimo
+
+
+def anotar_movimiento(ticket, tipo, anterior, nuevo, hecho_por, motivo=""):
+    """Deja una linea en la bitacora del ticket y la devuelve.
+
+    Siempre agrega: nunca reescribe una linea anterior, porque la bitacora
+    existe para que cada traspaso intermedio siga siendo legible. Quien llama
+    pasa los valores ya como texto legible (etiqueta o nombre) y es quien
+    decide si la anotacion va dentro de su propia transaccion junto al cambio
+    que describe.
+    """
+    return MovimientoTicket.objects.create(
+        ticket=ticket,
+        tipo=tipo,
+        valor_anterior=anterior,
+        valor_nuevo=nuevo,
+        motivo=motivo,
+        hecho_por=hecho_por,
+    )

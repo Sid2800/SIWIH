@@ -2598,3 +2598,52 @@ class TicketMantenimiento(models.Model):
 
     def __str__(self):
         return self.numero_ticket
+
+
+class TipoMovimientoTicket(models.IntegerChoices):
+    """Que cambio de un ticket queda en su bitacora."""
+
+    CRITICIDAD = 1, "Criticidad"
+    ASIGNACION = 2, "Asignación"
+    ESTADO = 3, "Estado"
+
+
+class MovimientoTicket(models.Model):
+    """Una linea de la bitacora de un ticket: que cambio, de que a que, quien y cuando.
+
+    Es tabla y no unas columnas en el ticket porque un encargo puede
+    reasignarse varias veces (la persona elegida no esta, rotan) y la
+    criticidad puede corregirse: con columnas solo sobreviviria el ultimo
+    traspaso y los intermedios, que es justo lo que el hospital quiere poder
+    leer, se perderian.
+
+    Los valores se guardan como texto legible (la etiqueta, no el numero ni el
+    id) porque la bitacora se lee, no se consulta por llave: asi la linea
+    sigue diciendo lo mismo aunque despues se renombre una criticidad o se
+    cambie el nombre de una persona.
+    """
+
+    ticket = models.ForeignKey(
+        TicketMantenimiento,
+        on_delete=models.PROTECT,
+        related_name="movimientos",
+    )
+    tipo = models.PositiveSmallIntegerField(choices=TipoMovimientoTicket.choices)
+    valor_anterior = models.CharField(max_length=150, blank=True)
+    valor_nuevo = models.CharField(max_length=150, blank=True)
+    motivo = models.TextField(blank=True)
+    fecha = models.DateTimeField(auto_now_add=True)
+    hecho_por = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name="movimientos_ticket_equipos",
+    )
+
+    class Meta:
+        db_table = "equipo_movimiento_ticket"
+        verbose_name = "Movimiento de ticket"
+        verbose_name_plural = "Movimientos de ticket"
+        ordering = ["fecha", "id"]
+
+    def __str__(self):
+        return f"{self.ticket} · {self.get_tipo_display()}: {self.valor_anterior} → {self.valor_nuevo}"

@@ -50,6 +50,7 @@ from .services.area_service import (
 from .services.garantia_service import calcular_estado_garantia
 from .services.ticket_service import (
     AREA_POR_CATEGORIA,
+    anotar_movimiento,
     area_que_atiende,
     siguiente_correlativo,
 )
@@ -92,6 +93,7 @@ from .models import (
     TipoDispositivo,
     TecnologiaEquipo,
     TicketMantenimiento,
+    TipoMovimientoTicket,
     TipoProcedencia,
     UbicacionFisica,
     corresponde_dia_habil,
@@ -4262,3 +4264,41 @@ class TicketMantenimientoTests(TestCase):
         self.assertEqual(ticket.estado, EstadoTicket.PEDIDO)
         self.assertEqual(ticket.origen, OrigenOrdenTrabajo.DIGITAL)
         self.assertIsNone(ticket.criticidad)
+
+    def test_cambiar_la_criticidad_deja_de_que_valor_a_cual(self):
+        ticket = self._ticket_de_prueba()
+        anotar_movimiento(
+            ticket,
+            TipoMovimientoTicket.CRITICIDAD,
+            "Baja",
+            "Alta",
+            self.usuario,
+            motivo="Detiene la consulta.",
+        )
+        movimiento = ticket.movimientos.get()
+        self.assertEqual(
+            (movimiento.valor_anterior, movimiento.valor_nuevo), ("Baja", "Alta")
+        )
+        self.assertEqual(movimiento.tipo, TipoMovimientoTicket.CRITICIDAD)
+        self.assertEqual(movimiento.motivo, "Detiene la consulta.")
+        self.assertEqual(movimiento.hecho_por, self.usuario)
+        self.assertIsNotNone(movimiento.fecha)
+
+    def test_dos_reasignaciones_dejan_dos_lineas_y_no_se_pisan(self):
+        # El motivo de que esto sea tabla y no columnas: con columnas, el
+        # traspaso intermedio (Ana -> Beto) se perderia al llegar a Carla.
+        ana = User.objects.create_user("zz_ana_bitacora", password="x")
+        beto = User.objects.create_user("zz_beto_bitacora", password="x")
+        ticket = self._ticket_de_prueba(asignado_a=ana)
+        anotar_movimiento(ticket, TipoMovimientoTicket.ASIGNACION, "Ana", "Beto", ana)
+        anotar_movimiento(
+            ticket, TipoMovimientoTicket.ASIGNACION, "Beto", "Carla", beto
+        )
+        lineas = list(ticket.movimientos.all())
+        self.assertEqual(len(lineas), 2)
+        self.assertNotEqual(lineas[0].pk, lineas[1].pk)
+        self.assertEqual(
+            [(m.valor_anterior, m.valor_nuevo) for m in lineas],
+            [("Ana", "Beto"), ("Beto", "Carla")],
+        )
+        self.assertEqual([m.hecho_por for m in lineas], [ana, beto])
