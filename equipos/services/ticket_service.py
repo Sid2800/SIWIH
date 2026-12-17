@@ -361,44 +361,80 @@ def aceptar_ticket(ticket, usuario, criticidad=None, orden=None):
     transaccion: si algo falla a mitad, el encargo no puede quedar aceptado
     sin hoja ni la hoja abierta sin encargo.
 
-    Dos cosas se exigen antes de tocar nada, con mensajes distintos porque se
-    resuelven de forma distinta: sin criticidad no hay como ordenar la cola y
-    la pone quien acepta, que es quien puede juzgar cuanto urge; sin equipo
-    registrado no hay a que aparato referirse, y la vista manda a darlo de
-    alta antes de volver.
+    Se exige, con mensajes distintos porque se resuelven de forma distinta:
+    que el encargo siga PEDIDO -releido con la fila bloqueada, no fiado de la
+    copia que trajo quien llama-; que tenga criticidad, porque sin ella no hay
+    como ordenar la cola y la pone quien acepta, que es quien puede juzgar
+    cuanto urge; y que tenga equipo registrado, porque sin el no hay a que
+    aparato referirse, y entonces la vista manda a darlo de alta y volver.
 
-    La orden que se reciba se acepta mientras sea del mismo tipo de equipo,
-    este o no entre las propuestas: el tecnico es quien sabe si fue la misma
-    salida. De otro tipo se rechaza siempre, porque la lista de actividades de
-    la hoja es comun a todos sus equipos y mezclar tipos dejaria la orden
-    diciendo que a un glucometro se le hizo lo de un autoclave.
+    La orden que se reciba se acepta mientras este abierta y sea del mismo
+    tipo de equipo, este o no entre las propuestas: el tecnico es quien sabe
+    si fue la misma salida. De otro tipo se rechaza siempre, porque la lista
+    de actividades de la hoja es comun a todos sus equipos y mezclar tipos
+    dejaria la orden diciendo que a un glucometro se le hizo lo de un
+    autoclave. Cerrada o anulada tambien se rechaza: una hoja firmada y
+    archivada no admite un aparato mas.
     """
-    if ticket.criticidad is None and criticidad is None:
-        raise ValueError(
-            "Este encargo todavía no tiene criticidad: hay que ponerle la "
-            "criticidad antes de aceptarlo."
-        )
-
-    if ticket.dispositivo_id is None:
-        raise ValueError(
-            "El equipo de este encargo no está registrado en el inventario: "
-            "regístrelo antes de aceptar, porque la orden de trabajo nombra "
-            "un equipo y no un texto."
-        )
-
-    dispositivo = ticket.dispositivo
-
-    if orden is not None and orden.tipo_id != dispositivo.tipo_id:
-        raise ValueError(
-            f"Esa orden es de {orden.tipo.nombre} y este equipo es "
-            f"{dispositivo.tipo.nombre}: no se engancha a una orden de otro "
-            "tipo de equipo, porque una hoja no mezcla tipos."
-        )
-
-    criticidad_anterior = ticket.criticidad
-
     with transaction.atomic():
-        if orden is None:
+        # Se relee bloqueando la fila antes de mirar nada. Sin esto, dos POST
+        # del mismo tecnico (doble clic, red lenta) pasan los dos la
+        # comprobacion de estado -cada uno con su copia leida cuando todavia
+        # estaba PEDIDO-, abren dos ordenes y meten el aparato en las dos; el
+        # ticket acaba apuntando solo a la segunda y la primera hoja queda
+        # abierta sin encargo que la explique. Las ordenes no se borran nunca,
+        # asi que esa hoja se queda en el archivo para siempre. El `atomic`
+        # solo protege del fallo a mitad; de la carrera protege el candado.
+        ticket_actual = (
+            TicketMantenimiento.objects.select_for_update()
+            .select_related("dispositivo__tipo")
+            .get(pk=ticket.pk)
+        )
+
+        if ticket_actual.estado != EstadoTicket.PEDIDO:
+            raise ValueError(
+                f"El encargo {ticket_actual.numero_ticket} ya no está pedido: "
+                f"está {ticket_actual.get_estado_display().lower()}. "
+                "Probablemente ya lo aceptaron."
+            )
+
+        if ticket_actual.criticidad is None and criticidad is None:
+            raise ValueError(
+                "Este encargo todavía no tiene criticidad: hay que ponerle la "
+                "criticidad antes de aceptarlo."
+            )
+
+        if ticket_actual.dispositivo_id is None:
+            raise ValueError(
+                "El equipo de este encargo no está registrado en el "
+                "inventario: regístrelo antes de aceptar, porque la orden de "
+                "trabajo nombra un equipo y no un texto."
+            )
+
+        dispositivo = ticket_actual.dispositivo
+
+        if orden is not None:
+            if orden.tipo_id != dispositivo.tipo_id:
+                raise ValueError(
+                    f"Esa orden es de {orden.tipo.nombre} y este equipo es "
+                    f"{dispositivo.tipo.nombre}: no se engancha a una orden "
+                    "de otro tipo de equipo, porque una hoja no mezcla tipos."
+                )
+
+            # La pantalla hoy solo ofrece abiertas, pero la regla tiene que
+            # vivir aqui: cualquier otro llamador -un comando, el admin, la
+            # reasignacion- sumaria un aparato a una hoja ya firmada.
+            if orden.estado != EstadoOrdenTrabajo.ABIERTA:
+                raise ValueError(
+                    f"La orden {orden.numero_orden} no está abierta: está "
+                    f"{orden.get_estado_display().lower()}, y una hoja "
+                    "cerrada no admite un equipo más."
+                )
+
+        criticidad_anterior = ticket_actual.criticidad
+        se_abrio = orden is None
+
+        if se_abrio:
             orden = OrdenTrabajoMantenimiento(
                 tipo=dispositivo.tipo,
                 # Correctivo: el encargo nace de una falla que alguien
@@ -408,10 +444,10 @@ def aceptar_ticket(ticket, usuario, criticidad=None, orden=None):
                 # El origen, la fecha y el nombre de quien pidio se copian del
                 # encargo: la orden exige el nombre cuando el origen es PAPEL,
                 # y la fecha en que se pidio no es la fecha en que se digito.
-                origen=ticket.origen,
-                fecha_solicitud=ticket.fecha_solicitud,
-                solicitado_por=ticket.solicitado_por,
-                observaciones=ticket.problema,
+                origen=ticket_actual.origen,
+                fecha_solicitud=ticket_actual.fecha_solicitud,
+                solicitado_por=ticket_actual.solicitado_por,
+                observaciones=ticket_actual.problema,
                 creado_por=usuario,
             )
             orden.save()
@@ -425,31 +461,39 @@ def aceptar_ticket(ticket, usuario, criticidad=None, orden=None):
         )
 
         if criticidad is not None:
-            ticket.criticidad = criticidad
+            ticket_actual.criticidad = criticidad
 
-        estado_anterior = ticket.get_estado_display()
-        ticket.estado = EstadoTicket.ACEPTADO
-        ticket.orden = orden
+        estado_anterior = ticket_actual.get_estado_display()
+        ticket_actual.estado = EstadoTicket.ACEPTADO
+        ticket_actual.orden = orden
         # Lo unico que permite decir cual fue el ultimo turno tomado del area:
         # el numero del ticket no lo dice, porque se acepta por criticidad.
-        ticket.fecha_aceptado = timezone.now()
-        ticket.save()
+        ticket_actual.fecha_aceptado = timezone.now()
+        ticket_actual.save()
+
+        # La bitacora distingue abrir una hoja de sumarse a una ya abierta:
+        # es la linea con que el hospital reconstruye lo que paso, y las dos
+        # cosas no se deshacen igual.
+        if se_abrio:
+            motivo = f"Se abrió la orden {orden.numero_orden}."
+        else:
+            motivo = f"Se enganchó a la orden {orden.numero_orden}."
 
         anotar_movimiento(
-            ticket,
+            ticket_actual,
             TipoMovimientoTicket.ESTADO,
             estado_anterior,
-            ticket.get_estado_display(),
+            ticket_actual.get_estado_display(),
             usuario,
-            motivo=f"Se abrió la orden {orden.numero_orden}.",
+            motivo=motivo,
         )
 
-        if ticket.criticidad != criticidad_anterior:
+        if ticket_actual.criticidad != criticidad_anterior:
             anotar_movimiento(
-                ticket,
+                ticket_actual,
                 TipoMovimientoTicket.CRITICIDAD,
                 _etiqueta_de_criticidad(criticidad_anterior),
-                _etiqueta_de_criticidad(ticket.criticidad),
+                _etiqueta_de_criticidad(ticket_actual.criticidad),
                 usuario,
             )
 

@@ -5432,7 +5432,7 @@ class ZonaDelSolicitanteTests(TestCase):
             orden.pk, [propuesta.pk for propuesta in ordenes_enganchables(segundo)]
         )
 
-    def test_no_se_propone_enganchar_a_una_orden_de_otra_area(self):
+    def test_no_se_propone_enganchar_a_una_orden_de_otra_ubicacion(self):
         _, orden = self._orden_abierta_de(self.monitor_critico)
         segundo = self._pedir_por(
             self._equipo_gemelo(ubicacion=self._otra_ubicacion())
@@ -5441,6 +5441,59 @@ class ZonaDelSolicitanteTests(TestCase):
         self.assertNotIn(
             orden.pk, [propuesta.pk for propuesta in ordenes_enganchables(segundo)]
         )
+
+    def test_aceptar_dos_veces_no_abre_una_segunda_orden(self):
+        # El doble envio: el segundo POST ya habia leido el ticket cuando
+        # todavia estaba PEDIDO. Sin releerlo dentro de la transaccion, los
+        # dos pasan y queda una hoja abierta con el aparato dentro que ningun
+        # encargo explica -y las ordenes no se borran nunca.
+        ticket = self._pedir_por(self.monitor_critico)
+        copia = TicketMantenimiento.objects.get(pk=ticket.pk)
+        ordenes_antes = OrdenTrabajoMantenimiento.objects.count()
+
+        aceptar_ticket(ticket, self.tecnico_biomedico)
+
+        with self.assertRaisesMessage(ValueError, "ya no está pedido"):
+            aceptar_ticket(copia, self.tecnico_biomedico)
+
+        self.assertEqual(
+            OrdenTrabajoMantenimiento.objects.count(), ordenes_antes + 1
+        )
+        self.assertEqual(
+            EquipoEnOrdenTrabajo.objects.filter(
+                dispositivo=self.monitor_critico
+            ).count(),
+            1,
+        )
+
+    def test_no_se_engancha_a_una_orden_que_ya_se_cerro(self):
+        # La pantalla hoy solo ofrece abiertas, pero la regla vive en el
+        # servicio: agregar un aparato a una hoja ya firmada y archivada no se
+        # puede deshacer.
+        _, cerrada = self._orden_abierta_de(self.monitor_critico)
+        OrdenTrabajoMantenimiento.objects.filter(pk=cerrada.pk).update(
+            estado=EstadoOrdenTrabajo.CERRADA
+        )
+        cerrada.refresh_from_db()
+        ticket = self._pedir_por(self._equipo_gemelo())
+
+        with self.assertRaisesMessage(ValueError, "no está abierta"):
+            aceptar_ticket(ticket, self.tecnico_biomedico, orden=cerrada)
+
+        self.assertEqual(cerrada.equipos.count(), 1)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.PEDIDO)
+
+    def test_la_bitacora_dice_si_se_abrio_la_orden_o_se_engancho(self):
+        # Es la linea que el hospital lee para reconstruir lo que paso: tiene
+        # que distinguir abrir una hoja de sumarse a una ya abierta.
+        primero, orden = self._orden_abierta_de(self.monitor_critico)
+        segundo = self._pedir_por(self._equipo_gemelo())
+
+        aceptar_ticket(segundo, self.tecnico_biomedico, orden=orden)
+
+        self.assertIn("abrió", primero.movimientos.first().motivo)
+        self.assertIn("enganchó", segundo.movimientos.first().motivo)
 
     def test_un_equipo_sin_asignacion_abierta_no_propone_ninguna_orden(self):
         # Sin asignacion abierta no se sabe de que sala salio el aparato, y

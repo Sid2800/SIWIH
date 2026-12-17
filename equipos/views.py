@@ -12,7 +12,8 @@
 #   views_catalogos.py     tipos, marcas, modelos y procedencias
 #   views_garantias.py     panel de garantias y pausas por reparacion
 #   views_mantenimiento.py calendario, planes y ordenes de trabajo
-#   views_tickets.py       zona del solicitante: sus equipos y sus encargos
+#   views_tickets.py       los dos lados del mostrador de los encargos: la
+#                          zona del solicitante y la cola de quien atiende
 
 # MediaService no es una vista, pero se reexporta a proposito: hay codigo que
 # lo sustituye por un doble apuntando a equipos.views.MediaService, y quitarlo
