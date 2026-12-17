@@ -39,7 +39,12 @@ from .services.calendario_service import (
 from .services.calendario_entries_service import (
     COLOR_AL_DIA as CALENDARIO_COLOR_AL_DIA,
 )
-from .services.area_service import area_de, areas_hermanas, grupo_de
+from .services.area_service import (
+    AREAS_DE_MANTENIMIENTO,
+    area_de,
+    areas_hermanas,
+    grupo_de,
+)
 from .services.garantia_service import calcular_estado_garantia
 from .services.ticket_service import AREA_POR_CATEGORIA, area_que_atiende
 from .forms import (
@@ -4110,3 +4115,26 @@ class AreaQueAtiendeTests(TestCase):
             "equipos.migrations.0048_area_responsable_de_la_categoria"
         )
         self.assertEqual(migracion_0048.AREA_POR_CATEGORIA, AREA_POR_CATEGORIA)
+
+    def test_las_areas_del_mapa_son_las_areas_de_mantenimiento(self):
+        self.assertEqual(set(AREA_POR_CATEGORIA.values()), set(AREAS_DE_MANTENIMIENTO))
+
+    def test_la_migracion_siembra_el_area_de_cada_categoria_por_nombre(self):
+        # Ejecuta el sembrado real de 0048 (el unico codigo que escribe en la
+        # base de produccion) contra categorias que parten sin area. Corre
+        # dentro de la transaccion de la prueba: nada queda mutado.
+        from django.apps import apps
+
+        migracion_0048 = importlib.import_module(
+            "equipos.migrations.0048_area_responsable_de_la_categoria"
+        )
+        CategoriaEquipo.objects.update(area_responsable=None)
+
+        migracion_0048.sembrar_areas(apps, None)
+
+        def area_de_categoria(nombre):
+            return CategoriaEquipo.objects.get(nombre=nombre).area_responsable.nombre_unidad
+
+        self.assertEqual(area_de_categoria("INFORMATICA"), "SOPORTE TECNOLOGICO")
+        self.assertEqual(area_de_categoria("MEDICO"), "BIOMEDICO")
+        self.assertEqual(area_de_categoria("MOBILIARIO CLINICO"), "MANTENIMIENTO")
