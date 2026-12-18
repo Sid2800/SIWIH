@@ -1,0 +1,16 @@
+{# Un reparto del total del reporte. Aparte porque los tres se leen igual. #}
+
+<h3 class="equipos-mantenimiento__subtitulo">{{ titulo }}</h3>
+
+<table class="equipos-listado__tabla">
+    <tbody>
+        {% for fila in filas %}
+            <tr>
+                <td>{{ fila.nombre }}</td>
+                <td>{{ fila.total }}</td>
+            </tr>
+        {% empty %}
+            <tr><td colspan="2">0</td></tr>
+        {% endfor %}
+    </tbody>
+</table>

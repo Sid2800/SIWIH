@@ -20,15 +20,21 @@
 # tres: es del solicitante, y que la solicitud sea suya lo comprueba el
 # servicio.
 #
+# El reporte por periodo es de quien atiende y solo cuenta lo de su grupo de
+# areas: `areas_visibles` es la unica nocion de visibilidad, la misma de la
+# cola, y se aplica en el servicio ademas de cualquier area que pida el filtro.
+#
 # El papel y el telefono entran por el lado de quien atiende: quien digita no
 # es el solicitante, asi que la pantalla pide `exige_atender_tickets`.
 
 
+import datetime
 from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 
 from .decorators import (
     exige_atender_tickets,
@@ -43,12 +49,22 @@ from .forms import (
     ReasignarTicketForm,
     TicketDePapelForm,
 )
-from .models import EstadoTicket, TicketMantenimiento
+from .models import CriticidadDispositivo, EstadoTicket, TicketMantenimiento
 from .permisos import (
+    areas_visibles,
     puede_actuar_sobre_ticket,
     puede_editar_equipos,
     puede_reasignar_ticket,
     puede_ver_el_ticket,
+)
+from servicio.models import Unidad
+
+from .services.area_service import AREAS_DE_MANTENIMIENTO
+from .services.ticket_reporte_service import (
+    PERIODOS,
+    SIN_CRITICIDAD,
+    contar_tickets,
+    resumen_tickets,
 )
 from .services.ticket_service import (
     aceptar_ticket,
@@ -533,3 +549,94 @@ def ticket_papel(request):
         "equipos/ticket_papel_equipos.html",
         {"formulario": formulario},
     )
+
+
+ETIQUETAS_DE_PERIODO = {
+    "dia": "Día",
+    "semana": "Semana",
+    "mes": "Mes",
+    "trimestre": "Trimestre",
+    "semestre": "Semestre",
+    "anio": "Año",
+}
+
+
+def _fecha_o_none(texto):
+    try:
+        return datetime.date.fromisoformat(texto) if texto else None
+    except ValueError:
+        return None
+
+
+def _entero_o_none(texto):
+    try:
+        return int(texto) if texto not in (None, "") else None
+    except ValueError:
+        return None
+
+
+@exige_atender_tickets
+@registrar_errores_vista("Error al abrir el reporte de encargos")
+def reporte_tickets(request):
+    """Cuantos encargos hubo por periodo, dentro de lo que el usuario ve.
+
+    Sin fechas muestra lo que va del anio: la ventana abierta de toda la
+    historia seria la pagina mas lenta del modulo con el tiempo. Un periodo
+    sin encargos es una respuesta normal y se muestra en cero. Un valor de
+    filtro que no se entiende se ignora en vez de romper la pantalla.
+    """
+    hoy = timezone.localdate()
+    periodo = request.GET.get("periodo")
+    if periodo not in PERIODOS:
+        periodo = "mes"
+
+    desde = _fecha_o_none(request.GET.get("desde")) or hoy.replace(month=1, day=1)
+    hasta = _fecha_o_none(request.GET.get("hasta")) or hoy
+
+    visibles = areas_visibles(request.user)
+    areas = Unidad.objects.filter(
+        nombre_unidad__in=AREAS_DE_MANTENIMIENTO
+    )
+    if visibles is not None:
+        areas = areas.filter(nombre_unidad__in=visibles)
+
+    area = areas.filter(pk=_entero_o_none(request.GET.get("area"))).first()
+    criticidad = _entero_o_none(request.GET.get("criticidad"))
+    if criticidad is not None and criticidad not in (
+        SIN_CRITICIDAD,
+        *CriticidadDispositivo.values,
+    ):
+        criticidad = None
+    estado = _entero_o_none(request.GET.get("estado"))
+    if estado not in EstadoTicket.values:
+        estado = None
+
+    cortes = dict(
+        desde=desde,
+        hasta=hasta,
+        area=area,
+        criticidad=criticidad,
+        estado=estado,
+        visibles=visibles,
+    )
+
+    return render(
+        request,
+        "equipos/reporte_tickets_equipos.html",
+        {
+            "filas": contar_tickets(periodo, **cortes),
+            "resumen": resumen_tickets(**cortes),
+            "periodo": periodo,
+            "periodos": [(p, ETIQUETAS_DE_PERIODO[p]) for p in PERIODOS],
+            "desde": desde,
+            "hasta": hasta,
+            "areas": areas.order_by("nombre_unidad"),
+            "area_elegida": area,
+            "criticidades": CriticidadDispositivo.choices,
+            "criticidad_elegida": criticidad,
+            "sin_criticidad": SIN_CRITICIDAD,
+            "estados": EstadoTicket.choices,
+            "estado_elegido": estado,
+        },
+    )
+

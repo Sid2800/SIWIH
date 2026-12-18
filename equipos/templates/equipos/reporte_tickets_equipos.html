@@ -1,0 +1,92 @@
+{% extends 'core/base.html' %}
+
+{# Cuantos encargos hubo por periodo. Se cuenta por la fecha de solicitud, la
+   misma que muestran la cola y el detalle. Un periodo sin encargos se dice en
+   cero: es una respuesta, no un error. #}
+
+{% block title %}Reporte de encargos{% endblock title %}
+
+{% block content %}
+<div class="contenedor2 equipos-pagina">
+    <div class="equipos-listado__encabezado">
+        <div class="equipos-listado__titulo">
+            <div class="tituloFormulario">
+                <div class="equipos-encabezado-superior">
+                    <div class="tituloFormulario-texto">
+                        <i class="bi bi-bar-chart"></i>
+                        <h2 class="sin-margen">Reporte de encargos</h2>
+                    </div>
+                    <a class="equipos-volver equipos-encabezado-volver"
+                       href="{% url 'cola_tickets_equipos' %}">
+                        <i class="bi bi-arrow-left"></i>
+                        Encargos
+                    </a>
+                </div>
+                <div class="tituloFormulario-subrallado"></div>
+            </div>
+        </div>
+    </div>
+
+    <form method="get" class="equipos-filtros">
+        <label>Agrupar por
+            <select name="periodo">
+                {% for valor, etiqueta in periodos %}
+                    <option value="{{ valor }}" {% if valor == periodo %}selected{% endif %}>{{ etiqueta }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label>Desde <input type="date" name="desde" value="{{ desde|date:'Y-m-d' }}"></label>
+        <label>Hasta <input type="date" name="hasta" value="{{ hasta|date:'Y-m-d' }}"></label>
+        <label>Área
+            <select name="area">
+                <option value="">Todas</option>
+                {% for a in areas %}
+                    <option value="{{ a.pk }}" {% if a == area_elegida %}selected{% endif %}>{{ a.nombre_unidad }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label>Criticidad
+            <select name="criticidad">
+                <option value="">Todas</option>
+                <option value="{{ sin_criticidad }}" {% if criticidad_elegida == sin_criticidad %}selected{% endif %}>Sin clasificar</option>
+                {% for valor, etiqueta in criticidades %}
+                    <option value="{{ valor }}" {% if valor == criticidad_elegida %}selected{% endif %}>{{ etiqueta }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label>Estado
+            <select name="estado">
+                <option value="">Todos</option>
+                {% for valor, etiqueta in estados %}
+                    <option value="{{ valor }}" {% if valor == estado_elegido %}selected{% endif %}>{{ etiqueta }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <button type="submit">Ver</button>
+    </form>
+
+    <h3 class="equipos-mantenimiento__subtitulo">
+        Total del periodo: {{ resumen.total }}
+    </h3>
+
+    <table class="equipos-listado__tabla">
+        <thead>
+            <tr><th>Desde</th><th>Encargos</th></tr>
+        </thead>
+        <tbody>
+            {% for fila in filas %}
+                <tr>
+                    <td>{{ fila.periodo|date:"d/m/Y" }}</td>
+                    <td>{{ fila.total }}</td>
+                </tr>
+            {% empty %}
+                <tr><td colspan="2">Sin encargos en este periodo: 0.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    {% include 'equipos/_desglose_reporte_equipos.html' with titulo='Por estado' filas=resumen.por_estado %}
+    {% include 'equipos/_desglose_reporte_equipos.html' with titulo='Por área' filas=resumen.por_area %}
+    {% include 'equipos/_desglose_reporte_equipos.html' with titulo='Por criticidad' filas=resumen.por_criticidad %}
+</div>
+{% endblock content %}

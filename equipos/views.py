@@ -16,7 +16,8 @@
 #                          zona del solicitante (con el retiro de su propia
 #                          solicitud) y la cola de quien atiende, con aceptar,
 #                          reasignar y rechazar, y la digitacion de las que
-#                          llegan en papel o por telefono
+#                          llegan en papel o por telefono, y el reporte de
+#                          encargos por periodo
 
 # MediaService no es una vista, pero se reexporta a proposito: hay codigo que
 # lo sustituye por un doble apuntando a equipos.views.MediaService, y quitarlo
@@ -97,6 +98,7 @@ from .views_tickets import (
     pedir_ayuda,
     reasignar_ticket_vista,
     rechazar_ticket_vista,
+    reporte_tickets,
     retirar_ticket_vista,
     ticket_papel,
 )

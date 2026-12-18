@@ -57,6 +57,12 @@ from .permisos import (
     puede_visualizar_equipos,
 )
 from .services.garantia_service import calcular_estado_garantia
+from .services.ticket_reporte_service import (
+    PERIODOS,
+    SIN_CRITICIDAD,
+    contar_tickets,
+    resumen_tickets,
+)
 from .services.ticket_service import (
     AREA_POR_CATEGORIA,
     aceptar_ticket,
@@ -6592,3 +6598,291 @@ class TicketDePapelTests(TestCase):
         self.client.force_login(self.recibe)
         respuesta = self.client.get(reverse("cola_tickets_equipos"))
         self.assertContains(respuesta, reverse("ticket_papel_equipos"))
+
+
+class ReporteTicketsTests(TestCase):
+    """El reporte cuenta por la fecha de solicitud y solo lo que se puede ver.
+
+    Siete encargos repartidos en 2026 y uno en 2025: todo corte debe sumar los
+    mismos siete, incluidos los que no tienen criticidad.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        from usuario.models import PerfilUnidad
+
+        cls.usuario = User.objects.create_user("zz_rep_base", password="x")
+
+        def unidad(nombre, corto):
+            return Unidad.objects.get_or_create(
+                nombre_unidad=nombre,
+                defaults={
+                    "nombre_corto_unidad": corto,
+                    "creado_por": cls.usuario,
+                    "modificado_por": cls.usuario,
+                },
+            )[0]
+
+        cls.eq = Unidad.objects.filter(nombre_corto_unidad="EQ").first() or unidad(
+            "EQUIPOS", "EQ"
+        )
+        cls.u_bio = unidad("BIOMEDICO", "BIO")
+        cls.u_soporte = unidad("SOPORTE TECNOLOGICO", "ST")
+
+        def tecnico(nombre, rol, area):
+            u = User.objects.create_user(nombre, password="x")
+            for servicio in (cls.eq, area):
+                PerfilUnidad.objects.create(
+                    usuario=u, servicio_unidad=servicio, rol=rol
+                )
+            return u
+
+        cls.bio = tecnico("zz_rep_bio", "digitador", cls.u_bio)
+        cls.soporte = tecnico("zz_rep_sop", "digitador", cls.u_soporte)
+        cls.admin = tecnico("zz_rep_admin", "admin", cls.u_bio)
+        cls.auxiliar = User.objects.create_user("zz_rep_aux", password="x")
+        cls.dispositivo = _dispositivo_de_prueba(cls.usuario)
+
+        D = datetime.date
+        A, M, B = (
+            CriticidadDispositivo.ALTA,
+            CriticidadDispositivo.MEDIA,
+            CriticidadDispositivo.BAJA,
+        )
+        P, AC, R = EstadoTicket.PEDIDO, EstadoTicket.ACEPTADO, EstadoTicket.RESUELTO
+        # fecha, area, criticidad, estado
+        filas = [
+            (D(2026, 1, 5), cls.u_bio, A, R),
+            (D(2026, 1, 6), cls.u_bio, None, P),
+            (D(2026, 2, 10), cls.u_soporte, M, AC),
+            (D(2026, 4, 15), cls.u_soporte, None, P),
+            (D(2026, 5, 20), cls.u_bio, B, R),
+            (D(2026, 8, 3), cls.u_soporte, A, AC),
+            (D(2026, 11, 30), cls.u_bio, None, P),
+        ]
+        cls.tickets = [cls._crear(*f) for f in filas]
+        # Fuera del anio: no entra en ningun corte de 2026.
+        cls._crear(D(2025, 12, 31), cls.u_bio, A, P)
+
+    @classmethod
+    def _crear(cls, fecha, area, criticidad, estado):
+        ticket = TicketMantenimiento.objects.create(
+            dispositivo=cls.dispositivo,
+            area_destino=area,
+            asignado_a=cls.usuario,
+            problema="Falla.",
+            solicitante=cls.usuario,
+            creado_por=cls.usuario,
+            fecha_solicitud=fecha,
+            criticidad=criticidad,
+            estado=estado,
+            anio=fecha.year,
+            correlativo=siguiente_correlativo(fecha.year),
+        )
+        return ticket
+
+    CORTE_2026 = dict(
+        desde=datetime.date(2026, 1, 1), hasta=datetime.date(2026, 12, 31)
+    )
+
+    def _totales(self, periodo, **cortes):
+        return {
+            f["periodo"]: f["total"]
+            for f in contar_tickets(periodo, **{**self.CORTE_2026, **cortes})
+        }
+
+    # ---- Servicio ------------------------------------------------------
+
+    def test_cuenta_por_dia_semana_mes_trimestre_semestre_y_anio(self):
+        for periodo in PERIODOS:
+            filas = contar_tickets(periodo, **self.CORTE_2026)
+            self.assertEqual(sum(f["total"] for f in filas), 7, periodo)
+
+    def test_el_dia_semana_y_mes_dan_el_numero_de_periodos_esperado(self):
+        self.assertEqual(len(self._totales("dia")), 7)
+        self.assertEqual(len(self._totales("semana")), 6)
+        self.assertEqual(len(self._totales("mes")), 6)
+
+    def test_la_semana_empieza_en_lunes_y_junta_el_5_y_el_6_de_enero(self):
+        self.assertEqual(self._totales("semana")[datetime.date(2026, 1, 5)], 2)
+
+    def test_el_trimestre_agrupa_tres_meses(self):
+        self.assertEqual(
+            self._totales("trimestre"),
+            {
+                datetime.date(2026, 1, 1): 3,
+                datetime.date(2026, 4, 1): 2,
+                datetime.date(2026, 7, 1): 1,
+                datetime.date(2026, 10, 1): 1,
+            },
+        )
+
+    def test_el_semestre_agrupa_seis_meses(self):
+        self.assertEqual(
+            self._totales("semestre"),
+            {datetime.date(2026, 1, 1): 5, datetime.date(2026, 7, 1): 2},
+        )
+
+    def test_el_anio_cuenta_el_anio_y_el_siguiente_no_se_mezcla(self):
+        todos = {
+            f["periodo"]: f["total"] for f in contar_tickets("anio")
+        }
+        self.assertEqual(
+            todos, {datetime.date(2025, 1, 1): 1, datetime.date(2026, 1, 1): 7}
+        )
+
+    def test_los_extremos_del_rango_entran(self):
+        filas = contar_tickets(
+            "dia",
+            desde=datetime.date(2026, 1, 5),
+            hasta=datetime.date(2026, 1, 6),
+        )
+        self.assertEqual(sum(f["total"] for f in filas), 2)
+
+    def test_se_puede_cortar_por_area_criticidad_y_estado(self):
+        def suma(**c):
+            return sum(f["total"] for f in contar_tickets("anio", **self.CORTE_2026, **c))
+
+        self.assertEqual(suma(area=self.u_bio), 4)
+        self.assertEqual(suma(area=self.u_soporte), 3)
+        self.assertEqual(suma(criticidad=CriticidadDispositivo.ALTA), 2)
+        self.assertEqual(suma(criticidad=SIN_CRITICIDAD), 3)
+        self.assertEqual(suma(estado=EstadoTicket.PEDIDO), 3)
+        self.assertEqual(suma(estado=EstadoTicket.RESUELTO), 2)
+        self.assertEqual(
+            suma(area=self.u_bio, criticidad=SIN_CRITICIDAD, estado=EstadoTicket.PEDIDO),
+            2,
+        )
+
+    def test_el_reporte_no_cuenta_dos_veces_un_ticket_con_varios_movimientos(self):
+        ticket = self.tickets[0]
+        for i in range(4):
+            anotar_movimiento(
+                ticket, TipoMovimientoTicket.ESTADO, str(i), str(i + 1), self.admin
+            )
+        self.assertEqual(
+            sum(f["total"] for f in contar_tickets("anio", **self.CORTE_2026)), 7
+        )
+        self.assertEqual(resumen_tickets(**self.CORTE_2026)["total"], 7)
+
+    def test_cada_reparto_suma_el_mismo_total(self):
+        resumen = resumen_tickets(**self.CORTE_2026)
+        self.assertEqual(resumen["total"], 7)
+        for reparto in ("por_estado", "por_area", "por_criticidad"):
+            self.assertEqual(
+                sum(f["total"] for f in resumen[reparto]), 7, reparto
+            )
+
+    def test_los_sin_criticidad_salen_como_sin_clasificar_y_no_se_pierden(self):
+        por_criticidad = {
+            f["nombre"]: f["total"]
+            for f in resumen_tickets(**self.CORTE_2026)["por_criticidad"]
+        }
+        self.assertEqual(por_criticidad["Sin clasificar"], 3)
+
+    def test_los_repartos_suman_el_total_tambien_con_un_corte(self):
+        resumen = resumen_tickets(area=self.u_soporte, **self.CORTE_2026)
+        self.assertEqual(resumen["total"], 3)
+        for reparto in ("por_estado", "por_area", "por_criticidad"):
+            self.assertEqual(sum(f["total"] for f in resumen[reparto]), 3)
+
+    def test_un_periodo_sin_encargos_da_cero_y_no_falla(self):
+        vacio = dict(desde=datetime.date(2030, 1, 1), hasta=datetime.date(2030, 12, 31))
+        for periodo in PERIODOS:
+            self.assertEqual(contar_tickets(periodo, **vacio), [])
+        resumen = resumen_tickets(**vacio)
+        self.assertEqual(resumen["total"], 0)
+        self.assertEqual(resumen["por_estado"], [])
+
+    def test_cuenta_por_fecha_de_solicitud_y_no_por_la_de_alta(self):
+        # Una solicitud en papel de diciembre digitada hoy cuenta en diciembre.
+        # Las pruebas con fecha de hoy no la distinguirian: se fija a mano.
+        papel = self.tickets[1]
+        TicketMantenimiento.objects.filter(pk=papel.pk).update(
+            fecha_creado=timezone.now()
+        )
+        self.assertEqual(self._totales("mes")[datetime.date(2026, 1, 1)], 2)
+
+    def test_la_visibilidad_limita_a_las_areas_del_usuario(self):
+        filas = contar_tickets(
+            "anio", visibles=("BIOMEDICO",), **self.CORTE_2026
+        )
+        self.assertEqual(sum(f["total"] for f in filas), 4)
+
+    def test_sin_areas_visibles_no_cuenta_nada_y_pedir_otra_area_tampoco(self):
+        self.assertEqual(contar_tickets("anio", visibles=(), **self.CORTE_2026), [])
+        self.assertEqual(
+            contar_tickets(
+                "anio", area=self.u_soporte, visibles=("BIOMEDICO",), **self.CORTE_2026
+            ),
+            [],
+        )
+
+    def test_un_periodo_desconocido_se_rechaza(self):
+        with self.assertRaises(ValueError):
+            contar_tickets("lustro")
+
+    def test_el_conteo_no_trae_los_tickets_a_memoria(self):
+        with CaptureQueriesContext(connection) as consultas:
+            contar_tickets("mes", **self.CORTE_2026)
+        self.assertEqual(len(consultas), 1)
+        self.assertIn("COUNT", consultas[0]["sql"].upper())
+        self.assertIn("GROUP BY", consultas[0]["sql"].upper())
+
+    # ---- Vista ---------------------------------------------------------
+
+    def _pedir(self, usuario, **params):
+        self.client.force_login(usuario)
+        params.setdefault("desde", "2026-01-01")
+        params.setdefault("hasta", "2026-12-31")
+        return self.client.get(reverse("reporte_tickets_equipos"), params)
+
+    def test_solo_mantenimiento_y_soporte_ven_el_reporte(self):
+        self.assertEqual(self._pedir(self.bio).status_code, 200)
+        self.assertEqual(self._pedir(self.soporte).status_code, 200)
+        self.assertNotEqual(self._pedir(self.auxiliar).status_code, 200)
+
+        self.client.logout()
+        self.assertNotEqual(
+            self.client.get(reverse("reporte_tickets_equipos")).status_code, 200
+        )
+
+    def test_quien_atiende_un_area_ve_el_total_de_su_area_y_no_el_de_otra(self):
+        self.assertEqual(self._pedir(self.bio).context["resumen"]["total"], 4)
+        self.assertEqual(self._pedir(self.soporte).context["resumen"]["total"], 3)
+
+    def test_pedir_el_area_ajena_por_url_no_la_abre(self):
+        contexto = self._pedir(self.bio, area=str(self.u_soporte.pk)).context
+        self.assertEqual(contexto["resumen"]["total"], 4)
+        self.assertIsNone(contexto["area_elegida"])
+        self.assertNotIn(self.u_soporte, list(contexto["areas"]))
+
+    def test_quien_ve_todas_las_areas_cuenta_todas(self):
+        self.assertEqual(self._pedir(self.admin).context["resumen"]["total"], 7)
+
+    def test_la_vista_muestra_cero_en_un_periodo_vacio(self):
+        respuesta = self._pedir(self.admin, desde="2030-01-01", hasta="2030-12-31")
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, "Total del periodo: 0")
+
+    def test_filtros_ininteligibles_se_ignoran_en_vez_de_romper(self):
+        respuesta = self._pedir(
+            self.admin,
+            periodo="lustro",
+            desde="ayer",
+            hasta="x",
+            area="a",
+            criticidad="99",
+            estado="z",
+        )
+        self.assertEqual(respuesta.status_code, 200)
+
+    def test_el_reporte_agrupa_con_el_periodo_pedido(self):
+        respuesta = self._pedir(self.admin, periodo="semestre")
+        self.assertEqual(respuesta.context["periodo"], "semestre")
+        self.assertEqual(len(respuesta.context["filas"]), 2)
+
+    def test_la_cola_ofrece_el_enlace_al_reporte(self):
+        self.client.force_login(self.bio)
+        respuesta = self.client.get(reverse("cola_tickets_equipos"))
+        self.assertContains(respuesta, reverse("reporte_tickets_equipos"))

@@ -370,6 +370,12 @@ urlpatterns = [
         views.cola_tickets,
         name='cola_tickets_equipos'
     ),
+    # Cuantos encargos por dia, semana, mes, trimestre, semestre y anio.
+    path(
+        'tickets/reporte/',
+        views.reporte_tickets,
+        name='reporte_tickets_equipos'
+    ),
     # Papel y telefono: lo digita quien recibe, no quien pide.
     path(
         'tickets/papel/',
