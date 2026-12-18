@@ -19,6 +19,7 @@ from .services.area_service import (
     usuarios_en_areas,
 )
 from .services.ticket_service import (
+    MENSAJE_CATEGORIA_SIN_AREA,
     area_que_atiende,
     equipos_a_cargo_de,
     ordenes_enganchables,
@@ -2551,9 +2552,7 @@ class PedirAyudaForm(forms.Form):
         if dispositivo is not None and self.area_destino_efectiva is None:
             self.add_error(
                 None,
-                "Ese equipo pertenece a una categoría que todavía no tiene área "
-                "responsable, así que la solicitud no llegaría a nadie. Avise a "
-                "Equipos para que le asignen el área a esa categoría.",
+                MENSAJE_CATEGORIA_SIN_AREA,
             )
 
         return datos
@@ -2861,9 +2860,7 @@ class TicketDePapelForm(forms.Form):
         if area is None:
             self.add_error(
                 None,
-                "Ese equipo pertenece a una categoría que todavía no tiene área "
-                "responsable, así que la solicitud no llegaría a nadie. Avise a "
-                "Equipos para que le asignen el área a esa categoría.",
+                MENSAJE_CATEGORIA_SIN_AREA,
             )
         elif (
             asignado is not None

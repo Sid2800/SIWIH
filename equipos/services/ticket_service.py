@@ -61,6 +61,15 @@ AREA_POR_CATEGORIA = {
 }
 
 
+# Lo que se le dice a quien intenta pedir ayuda por un equipo cuya categoria
+# nadie clasifico. Una sola frase para el servicio y los formularios.
+MENSAJE_CATEGORIA_SIN_AREA = (
+    "Ese equipo pertenece a una categoría que todavía no tiene área "
+    "responsable, así que la solicitud no llegaría a nadie. Avise a "
+    "Equipos para que le asignen el área a esa categoría."
+)
+
+
 def area_que_atiende(dispositivo):
     """Unidad que da servicio al equipo, o None si nadie lo ha definido.
 
@@ -175,30 +184,96 @@ def crear_ticket(
     fallara despues de pedirlo, el correlativo quedaria consumido y la serie
     con un hueco, que los reportes del periodo leen como un ticket perdido.
     """
-    if dispositivo is not None:
-        area_destino = area_que_atiende(dispositivo)
-        criticidad = dispositivo.criticidad
-    else:
-        criticidad = None
+    area_destino, criticidad = _destino_y_criticidad(
+        dispositivo, area_destino, asignado_a
+    )
 
+    return _dar_de_alta(
+        creado_por=solicitante,
+        motivo="Pedido por el sistema.",
+        dispositivo=dispositivo,
+        equipo_descrito=equipo_descrito,
+        ficha_o_inventario=ficha_o_inventario,
+        area_destino=area_destino,
+        asignado_a=asignado_a,
+        criticidad=criticidad,
+        problema=problema,
+        solicitante=solicitante,
+        fecha_solicitud=timezone.localdate(),
+    )
+
+
+def _destino_y_criticidad(dispositivo, area_pedida, asignado_a, por_persona=False):
+    """Area y criticidad con que nace un encargo, o un ValueError si no hay area.
+
+    Es la unica regla de destino de las dos altas (digital y papel). Con
+    equipo registrado salen del equipo: el area de su categoria y la criticidad
+    que ya tiene. Sin equipo la criticidad nace nula, y el area es la que se
+    pidio o, solo en el papel (`por_persona`), la de la persona elegida: el area
+    se va con la persona, como al reasignar.
+
+    Una categoria o una persona sin area se dice aqui con un mensaje claro: de
+    dejarla vacia llegaria a la base como un `ValidationError` del modelo
+    hablando de un campo que nadie ve, y un encargo sin area es uno que ninguna
+    cola muestra. Los formularios muestran este mismo texto.
+    """
+    if dispositivo is not None:
+        area = area_que_atiende(dispositivo)
+
+        if area is None:
+            raise ValueError(MENSAJE_CATEGORIA_SIN_AREA)
+
+        return area, dispositivo.criticidad
+
+    area = area_pedida
+
+    if area is None and por_persona:
+        area = unidad_de(asignado_a)
+
+    if area is None and not por_persona:
+        raise ValueError("Falta el área a la que va el encargo.")
+
+    if area is None:
+        raise ValueError(
+            f"{_nombre_de(asignado_a)} no pertenece a ningún área de "
+            "mantenimiento, así que el encargo no le llegaría a nadie."
+        )
+
+    return area, None
+
+
+def _dar_de_alta(creado_por, motivo, **campos):
+    """Numera, inserta y deja la linea de nacimiento: el alta de todo encargo.
+
+    El numero se pide dentro de la misma transaccion que inserta: si el alta
+    fallara despues de pedirlo, el correlativo quedaria consumido y la serie
+    con un hueco, que los reportes del periodo leen como un ticket perdido. La
+    linea de bitacora va en la misma transaccion y es igual para los dos
+    origenes: una bitacora donde la mitad de los encargos no tiene su primera
+    linea no deja reconstruir un trimestre.
+
+    El anio es el de hoy, el dia en que se da de alta, no el que diga el papel:
+    el del papel meteria un numero en una serie de un anio ya cerrado.
+    """
     hoy = timezone.localdate()
 
     with transaction.atomic():
         ticket = TicketMantenimiento(
-            dispositivo=dispositivo,
-            equipo_descrito=equipo_descrito,
-            ficha_o_inventario=ficha_o_inventario,
-            area_destino=area_destino,
-            asignado_a=asignado_a,
-            criticidad=criticidad,
-            problema=problema,
-            solicitante=solicitante,
-            creado_por=solicitante,
-            fecha_solicitud=hoy,
+            creado_por=creado_por,
             anio=hoy.year,
             correlativo=siguiente_correlativo(hoy.year),
+            **campos,
         )
         ticket.save()
+
+        anotar_movimiento(
+            ticket,
+            TipoMovimientoTicket.ESTADO,
+            "",
+            ticket.get_estado_display(),
+            creado_por,
+            motivo=motivo,
+        )
 
     return ticket
 
@@ -851,57 +926,25 @@ def crear_ticket_de_papel(
     if not puede_atender_tickets(recibido_por):
         raise PermissionError("Solo quien atiende encargos puede digitar un papel.")
 
-    if dispositivo is not None:
-        area_destino = area_que_atiende(dispositivo)
-        criticidad = dispositivo.criticidad
+    area_destino, criticidad = _destino_y_criticidad(
+        dispositivo, None, asignado_a, por_persona=True
+    )
 
-        if area_destino is None:
-            raise ValueError(
-                "Ese equipo pertenece a una categoría que todavía no tiene área "
-                "responsable, así que el encargo no llegaría a nadie. Avise a "
-                "Equipos para que le asignen el área a esa categoría."
-            )
-    else:
-        area_destino = unidad_de(asignado_a)
-        criticidad = None
-
-        if area_destino is None:
-            raise ValueError(
-                f"{_nombre_de(asignado_a)} no pertenece a ningún área de "
-                "mantenimiento, así que el encargo no le llegaría a nadie."
-            )
-
-    hoy = timezone.localdate()
-
-    with transaction.atomic():
-        ticket = TicketMantenimiento(
-            origen=OrigenOrdenTrabajo.PAPEL,
-            dispositivo=dispositivo,
-            equipo_descrito=equipo_descrito,
-            ficha_o_inventario=ficha_o_inventario,
-            area_destino=area_destino,
-            asignado_a=asignado_a,
-            criticidad=criticidad,
-            problema=problema,
-            solicitante=None,
-            solicitado_por=solicitado_por,
-            creado_por=recibido_por,
-            fecha_solicitud=fecha_solicitud,
-            anio=hoy.year,
-            correlativo=siguiente_correlativo(hoy.year),
-        )
-        ticket.save()
-
-        anotar_movimiento(
-            ticket,
-            TipoMovimientoTicket.ESTADO,
-            "",
-            ticket.get_estado_display(),
-            recibido_por,
-            motivo=(
-                f"Recibido en papel de {ticket.solicitado_por}, "
-                f"fechado el {fecha_solicitud:%d/%m/%Y}."
-            ),
-        )
-
-    return ticket
+    return _dar_de_alta(
+        creado_por=recibido_por,
+        motivo=(
+            f"Recibido en papel de {solicitado_por.strip()}, "
+            f"fechado el {fecha_solicitud:%d/%m/%Y}."
+        ),
+        origen=OrigenOrdenTrabajo.PAPEL,
+        dispositivo=dispositivo,
+        equipo_descrito=equipo_descrito,
+        ficha_o_inventario=ficha_o_inventario,
+        area_destino=area_destino,
+        asignado_a=asignado_a,
+        criticidad=criticidad,
+        problema=problema,
+        solicitante=None,
+        solicitado_por=solicitado_por,
+        fecha_solicitud=fecha_solicitud,
+    )

@@ -5371,9 +5371,10 @@ class ZonaDelSolicitanteTests(TestCase):
 
         aceptar_ticket(ticket, self.tecnico_biomedico)
 
+        # La primera linea es el nacimiento del ticket; la segunda, aceptarlo.
         self.assertEqual(
             [movimiento.tipo for movimiento in ticket.movimientos.all()],
-            [TipoMovimientoTicket.ESTADO],
+            [TipoMovimientoTicket.ESTADO, TipoMovimientoTicket.ESTADO],
         )
 
     def test_aceptar_un_ticket_de_papel_copia_quien_lo_pidio_a_la_orden(self):
@@ -5505,8 +5506,8 @@ class ZonaDelSolicitanteTests(TestCase):
 
         aceptar_ticket(segundo, self.tecnico_biomedico, orden=orden)
 
-        self.assertIn("abrió", primero.movimientos.first().motivo)
-        self.assertIn("enganchó", segundo.movimientos.first().motivo)
+        self.assertIn("abrió", primero.movimientos.last().motivo)
+        self.assertIn("enganchó", segundo.movimientos.last().motivo)
 
     def test_un_equipo_sin_asignacion_abierta_no_propone_ninguna_orden(self):
         # Sin asignacion abierta no se sabe de que sala salio el aparato, y
@@ -6561,3 +6562,33 @@ class TicketDePapelTests(TestCase):
         self.assertEqual(respuesta.status_code, 200)
         self.assertIn("solicitado_por", respuesta.context["formulario"].errors)
         self.assertFalse(TicketMantenimiento.objects.exists())
+
+    def test_el_ticket_digital_tambien_deja_su_linea_de_nacimiento(self):
+        digital = crear_ticket(
+            self.recibe,
+            dispositivo=self.monitor,
+            asignado_a=self.biomedico,
+            problema="Pantalla rota.",
+        )
+        linea = MovimientoTicket.objects.get(ticket=digital)
+
+        self.assertEqual(linea.tipo, TipoMovimientoTicket.ESTADO)
+        self.assertEqual(linea.valor_anterior, "")
+        self.assertEqual(linea.valor_nuevo, "Pedido")
+        self.assertEqual(linea.hecho_por, self.recibe)
+
+    def test_el_ticket_digital_con_categoria_sin_area_se_dice_en_el_servicio(self):
+        with self.assertRaises(ValueError):
+            crear_ticket(
+                self.recibe,
+                dispositivo=self.equipo_sin_area,
+                asignado_a=self.biomedico,
+                problema="No enciende.",
+            )
+        self.assertFalse(TicketMantenimiento.objects.exists())
+        self.assertFalse(CorrelativoTicket.objects.filter(ultimo__gt=0).exists())
+
+    def test_la_cola_ofrece_el_enlace_a_la_solicitud_en_papel(self):
+        self.client.force_login(self.recibe)
+        respuesta = self.client.get(reverse("cola_tickets_equipos"))
+        self.assertContains(respuesta, reverse("ticket_papel_equipos"))
