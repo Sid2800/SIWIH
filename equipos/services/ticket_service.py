@@ -518,10 +518,18 @@ def aceptar_ticket(ticket, usuario, criticidad=None, orden=None):
             # encargo, despues la hoja-, y el cierre de la orden lo respeta:
             # dos funciones que los tomen al reves cambian el encargo perdido
             # por un interbloqueo.
-            orden = (
-                OrdenTrabajoMantenimiento.objects.select_for_update()
-                .select_related("tipo")
-                .get(pk=orden.pk)
+            #
+            # Sin `select_related("tipo")` a proposito: en PostgreSQL el join
+            # entraria en el FOR UPDATE y el candado se llevaria tambien la
+            # fila del tipo de equipo, que es una fila de catalogo compartida y
+            # muy transitada. Aceptar un monitor dejaria bloqueada la fila
+            # "monitor" durante toda la aceptacion, y dos tecnicos aceptando
+            # dos monitores distintos se esperarian entre si -justo el caso
+            # para el que existe engancharse a la hoja de la misma salida, o
+            # sea el corriente-. El nombre del tipo solo se lee en el mensaje
+            # de error, asi que se paga una consulta mas unicamente ahi.
+            orden = OrdenTrabajoMantenimiento.objects.select_for_update().get(
+                pk=orden.pk
             )
 
             if orden.tipo_id != dispositivo.tipo_id:
