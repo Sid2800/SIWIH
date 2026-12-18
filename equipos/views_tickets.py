@@ -40,6 +40,7 @@ from .permisos import (
     puede_actuar_sobre_ticket,
     puede_editar_equipos,
     puede_reasignar_ticket,
+    puede_ver_el_ticket,
 )
 from .services.ticket_service import (
     aceptar_ticket,
@@ -382,8 +383,9 @@ def reasignar_ticket_vista(request, ticket_id):
     )
 
     if not formulario.is_valid():
-        for error in formulario.errors.values():
-            messages.error(request, error.as_text())
+        for errores in formulario.errors.values():
+            for error in errores:
+                messages.error(request, error)
 
         return redirect("detalle_ticket_equipos", ticket_id=ticket.pk)
 
@@ -404,6 +406,16 @@ def reasignar_ticket_vista(request, ticket_id):
         f"{reasignado.asignado_a.get_full_name() or reasignado.asignado_a.username}, "
         f"área de {reasignado.area_destino.nombre_unidad}.",
     )
+
+    # Pasarlo a otra area puede dejar fuera a quien lo acaba de pasar: el
+    # area destino se va con la persona, asi que quien reasigno a alguien de
+    # otro grupo de areas ya no es el asignado ni pertenece al nuevo destino,
+    # y volver al detalle lo mandaria a "acceso denegado" -perdiendo de paso
+    # el aviso de que salio bien-. Es justamente el caso que la reasignacion
+    # existe para resolver (soporte le pasa a mantenimiento), asi que se
+    # vuelve a la cola, que es la pantalla que si le pertenece.
+    if not puede_ver_el_ticket(request.user, reasignado):
+        return redirect("cola_tickets_equipos")
 
     return redirect("detalle_ticket_equipos", ticket_id=ticket.pk)
 

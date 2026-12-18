@@ -6159,3 +6159,81 @@ class ZonaDelSolicitanteTests(TestCase):
             ticket.full_clean()
 
         self.assertIn("solicitado_por", fallo.exception.message_dict)
+
+    def _pedido_a_soporte(self):
+        """Un encargo a nombre de soporte, que numera aparte de las otras dos.
+
+        BIOMEDICO y MANTENIMIENTO son hermanas: reasignar entre ellas deja a
+        quien reasigna dentro del grupo. SOPORTE TECNOLOGICO no, y es el caso
+        del diseno -la fuente quemada de una computadora llega a soporte y la
+        arregla mantenimiento-, asi que es el unico que prueba de verdad que
+        pasa con quien acaba de reasignar.
+        """
+        return crear_ticket(
+            self.auxiliar,
+            equipo_descrito="Computadora de admisiones",
+            area_destino=self.u_soporte,
+            asignado_a=self.tecnico_soporte,
+            problema="No enciende.",
+        )
+
+    def test_reasignar_a_otro_grupo_de_areas_devuelve_a_la_cola_con_el_aviso(self):
+        # El area destino se va con la persona: quien acaba de reasignar deja
+        # de ser el asignado y deja de pertenecer al nuevo destino, asi que
+        # volver al detalle lo mandaria a "acceso denegado" y perderia el
+        # aviso de que salio bien.
+        ticket = self._pedido_a_soporte()
+        self.client.force_login(self.tecnico_soporte)
+
+        respuesta = self.client.post(
+            reverse("reasignar_ticket_equipos", args=[ticket.pk]),
+            {"asignado_a": str(self.tecnico_mantenimiento.pk)},
+            follow=True,
+        )
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.area_destino.nombre_unidad, "MANTENIMIENTO")
+        self.assertEqual(
+            respuesta.redirect_chain[0][0], reverse("cola_tickets_equipos")
+        )
+        self.assertEqual(respuesta.status_code, 200)
+        avisos = [str(aviso) for aviso in respuesta.context["messages"]]
+        self.assertTrue(
+            any(ticket.numero_ticket in aviso for aviso in avisos), avisos
+        )
+
+    def test_reasignar_dentro_del_grupo_se_queda_en_el_detalle(self):
+        # El contrario del anterior: entre areas hermanas quien reasigno sigue
+        # pudiendo ver el encargo, y no hay por que sacarlo de la pantalla.
+        ticket = self._pedir_por(self.monitor_critico)
+        self.client.force_login(self.tecnico_biomedico)
+
+        respuesta = self.client.post(
+            reverse("reasignar_ticket_equipos", args=[ticket.pk]),
+            {"asignado_a": str(self.tecnico_mantenimiento.pk)},
+        )
+
+        self.assertRedirects(
+            respuesta,
+            reverse("detalle_ticket_equipos", args=[ticket.pk]),
+            fetch_redirect_response=False,
+        )
+
+    def test_el_cierre_y_la_sincronizacion_van_juntos_o_no_van(self):
+        # Si la sincronizacion falla, la hoja no puede quedarse cerrada con
+        # sus encargos aceptados: es el desacuerdo que existe para evitar.
+        ticket, orden = self._orden_abierta_de(self.monitor_critico)
+        self._con_una_actividad(orden)
+        self.client.force_login(self.tecnico_biomedico)
+
+        with mock.patch(
+            "equipos.views_mantenimiento.sincronizar_con_la_orden",
+            side_effect=RuntimeError("se cayó la base"),
+        ):
+            with self.assertRaises(RuntimeError):
+                self.client.post(reverse("cerrar_orden_equipos", args=[orden.pk]))
+
+        orden.refresh_from_db()
+        ticket.refresh_from_db()
+        self.assertEqual(orden.estado, EstadoOrdenTrabajo.ABIERTA)
+        self.assertEqual(ticket.estado, EstadoTicket.ACEPTADO)
