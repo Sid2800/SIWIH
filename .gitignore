@@ -50,3 +50,6 @@ scratch/generar_reporte_word.py
 .github\prompts\siwih-refactor-persona-a-ingreso.prompt.md
 venv/
 ESTADO-TRABAJO.md
+
+# Documentos de diseno y planes: solo locales
+docs/superpowers/
