@@ -2703,3 +2703,178 @@ def _nombre_de_orden(orden, es_de_la_misma_salida):
         texto = f"{texto} · misma salida"
 
     return texto
+
+
+def _nombre_de_equipo_del_inventario(dispositivo):
+    """Como se lee un equipo para quien lo busca entre todos los del hospital.
+
+    A diferencia de `_nombre_de_equipo`, aqui hay que distinguir un aparato de
+    otro igual: se agrega la ficha o la serie que tenga.
+    """
+    marca = (
+        dispositivo.inventario_numero_ficha
+        or dispositivo.inventario_bienes_nacionales
+        or dispositivo.numero_serie
+    )
+    nombre = _nombre_de_equipo(dispositivo)
+    return f"{nombre} ({marca})" if marca else nombre
+
+
+class TicketDePapelForm(forms.Form):
+    """El papel que llego al mostrador, tal como lo digita quien lo recibe.
+
+    Es la otra cara de `PedirAyudaForm`: ahi quien pide se ve a si mismo y
+    aqui no esta, asi que se pregunta lo que el usuario no puede dar -su
+    nombre, la fecha del papel y quien lo hara-. El equipo ya no se limita a
+    los que alguien tiene a cargo: quien digita puede nombrar cualquiera del
+    inventario no dado de baja, o describirlo si no esta registrado.
+
+    La persona se ofrece de las tres areas, pero con equipo registrado debe
+    ser del area que lo atiende: es la misma regla del pedido digital, donde
+    el encargo nunca nace en una cola y en manos de alguien de otra. Si hace
+    falta cruzar de area, para eso esta la reasignacion. Sin equipo el area
+    sale de la persona elegida, asi que no se pregunta.
+
+    La categoria sin area responsable se dice aqui como error del formulario:
+    el servicio tambien la rechaza, pero que llegue hasta alla seria mostrar
+    una pantalla de error por algo que la persona puede corregir avisando.
+    """
+
+    solicitado_por = forms.CharField(
+        max_length=150,
+        label="Nombre de quien lo pidió",
+        help_text="Como está escrito en el papel, o quien llamó.",
+        widget=forms.TextInput(
+            attrs={"class": "formularioCampo-text", "maxlength": 150},
+        ),
+    )
+    fecha_solicitud = forms.DateField(
+        label="Fecha en que se pidió",
+        help_text="La del papel, no la de hoy si esperó.",
+        widget=forms.DateInput(
+            attrs={"class": "formularioCampo-text", "type": "date"},
+            format="%Y-%m-%d",
+        ),
+    )
+    dispositivo = forms.ModelChoiceField(
+        queryset=Dispositivo.objects.none(),
+        required=False,
+        label="Equipo registrado",
+        empty_label="No está registrado / no aparece",
+        widget=forms.Select(attrs={"class": "formularioCampo-select"}),
+    )
+    equipo_descrito = forms.CharField(
+        max_length=150,
+        required=False,
+        label="Equipo (escrito)",
+        widget=forms.TextInput(
+            attrs={
+                "class": "formularioCampo-text",
+                "placeholder": "Nombre del equipo, si no está registrado",
+                "maxlength": 150,
+            },
+        ),
+    )
+    ficha_o_inventario = forms.CharField(
+        max_length=60,
+        required=False,
+        label="Ficha o inventario",
+        widget=forms.TextInput(
+            attrs={"class": "formularioCampo-text", "maxlength": 60},
+        ),
+    )
+    asignado_a = forms.ModelChoiceField(
+        queryset=User.objects.none(),
+        label="¿Quién lo va a atender?",
+        empty_label="Seleccione a la persona",
+        widget=forms.Select(attrs={"class": "formularioCampo-select"}),
+    )
+    problema = forms.CharField(
+        label="¿Qué le pasa al equipo?",
+        widget=forms.Textarea(
+            attrs={"class": "formularioCampo-text no-resize", "rows": 4},
+        ),
+    )
+
+    def __init__(self, *args, usuario=None, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        self.usuario = usuario
+        self.fields["fecha_solicitud"].initial = timezone.localdate
+        self.fields["fecha_solicitud"].widget.attrs["max"] = (
+            timezone.localdate().isoformat()
+        )
+
+        self.fields["dispositivo"].queryset = (
+            Dispositivo.objects.exclude(estado=EstadoDispositivo.DADO_DE_BAJA)
+            .select_related("tipo", "marca", "modelo")
+            .order_by("tipo__nombre", "marca__nombre", "id")
+        )
+        self.fields["dispositivo"].label_from_instance = _nombre_de_equipo_del_inventario
+
+        self.fields["asignado_a"].queryset = (
+            User.objects.filter(
+                is_active=True, pk__in=usuarios_en_areas(AREAS_DE_MANTENIMIENTO)
+            )
+            .distinct()
+            .order_by("first_name", "username")
+        )
+        self.fields["asignado_a"].label_from_instance = _nombre_de_usuario
+
+    def clean_solicitado_por(self):
+        return (self.cleaned_data.get("solicitado_por") or "").strip()
+
+    def clean_equipo_descrito(self):
+        return (self.cleaned_data.get("equipo_descrito") or "").strip()
+
+    def clean_fecha_solicitud(self):
+        fecha = self.cleaned_data["fecha_solicitud"]
+
+        if fecha > timezone.localdate():
+            raise forms.ValidationError(
+                "La fecha de la solicitud no puede ser futura."
+            )
+
+        return fecha
+
+    def clean(self):
+        datos = super().clean()
+        dispositivo = datos.get("dispositivo")
+        asignado = datos.get("asignado_a")
+
+        if dispositivo is None:
+            if not datos.get("equipo_descrito"):
+                self.add_error(
+                    "equipo_descrito",
+                    "Escriba el nombre del equipo si no está registrado.",
+                )
+            return datos
+
+        if datos.get("equipo_descrito"):
+            self.add_error(
+                "equipo_descrito",
+                "El equipo ya está registrado: no se describe a mano.",
+            )
+
+        area = area_que_atiende(dispositivo)
+
+        if area is None:
+            self.add_error(
+                None,
+                "Ese equipo pertenece a una categoría que todavía no tiene área "
+                "responsable, así que la solicitud no llegaría a nadie. Avise a "
+                "Equipos para que le asignen el área a esa categoría.",
+            )
+        elif (
+            asignado is not None
+            and not usuarios_en_areas([area.nombre_unidad])
+            .filter(usuario_id=asignado.pk)
+            .exists()
+        ):
+            self.add_error(
+                "asignado_a",
+                f"Ese equipo lo atiende {area.nombre_unidad}: elija a alguien de "
+                "esa área. Si hace falta, el área puede pasarlo después.",
+            )
+
+        return datos

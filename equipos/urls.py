@@ -370,6 +370,12 @@ urlpatterns = [
         views.cola_tickets,
         name='cola_tickets_equipos'
     ),
+    # Papel y telefono: lo digita quien recibe, no quien pide.
+    path(
+        'tickets/papel/',
+        views.ticket_papel,
+        name='ticket_papel_equipos'
+    ),
     path(
         'tickets/<int:ticket_id>/',
         views.detalle_ticket,

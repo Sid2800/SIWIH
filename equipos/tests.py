@@ -64,6 +64,7 @@ from .services.ticket_service import (
     area_que_atiende,
     cola_de,
     crear_ticket,
+    crear_ticket_de_papel,
     enlazar_equipo_al_ticket,
     equipos_a_cargo_de,
     ordenes_enganchables,
@@ -82,6 +83,7 @@ from .forms import (
     EquipoEnOrdenForm,
     MarcaEnTipoForm,
     PedirAyudaForm,
+    TicketDePapelForm,
     TipoCatalogoForm,
 )
 from .models import (
@@ -106,6 +108,7 @@ from .models import (
     ClaseMantenimiento,
     VisitaPreventiva,
     ModeloDispositivo,
+    MovimientoTicket,
     OrdenTrabajoBajaDispositivo,
     OrdenTrabajoMantenimiento,
     OrigenOrdenTrabajo,
@@ -6237,3 +6240,324 @@ class ZonaDelSolicitanteTests(TestCase):
         ticket.refresh_from_db()
         self.assertEqual(orden.estado, EstadoOrdenTrabajo.ABIERTA)
         self.assertEqual(ticket.estado, EstadoTicket.ACEPTADO)
+
+
+class TicketDePapelTests(TestCase):
+    """La solicitud que llega en papel o por telefono entra en la misma cola.
+
+    Quien la recibe la digita y es quien elige a la persona que la hara: el
+    solicitante no esta para elegir y ni siquiera tiene usuario. Lo que se
+    cuida aqui es que el papel no abra una serie de numeros aparte.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        from usuario.models import PerfilUnidad
+
+        cls.registrador = User.objects.create_user("zz_papel_reg", password="x")
+
+        def unidad(nombre, corto):
+            return Unidad.objects.get_or_create(
+                nombre_unidad=nombre,
+                defaults={
+                    "nombre_corto_unidad": corto,
+                    "creado_por": cls.registrador,
+                    "modificado_por": cls.registrador,
+                },
+            )[0]
+
+        cls.eq = Unidad.objects.filter(nombre_corto_unidad="EQ").first() or unidad(
+            "EQUIPOS", "EQ"
+        )
+        cls.u_biomedico = unidad("BIOMEDICO", "BIO")
+        cls.u_soporte = unidad("SOPORTE TECNOLOGICO", "ST")
+
+        for categoria, area in AREA_POR_CATEGORIA.items():
+            CategoriaEquipo.objects.filter(nombre=categoria).update(
+                area_responsable=unidad(area, area[:3])
+            )
+
+        def tecnico(nombre, area):
+            usuario = User.objects.create_user(nombre, password="x")
+            for servicio in (cls.eq, area):
+                PerfilUnidad.objects.create(
+                    usuario=usuario, servicio_unidad=servicio, rol="digitador"
+                )
+            return usuario
+
+        cls.recibe = tecnico("zz_papel_recibe", cls.u_biomedico)
+        cls.biomedico = tecnico("zz_papel_bio", cls.u_biomedico)
+        cls.soporte = tecnico("zz_papel_sop", cls.u_soporte)
+        cls.auxiliar = User.objects.create_user("zz_papel_aux", password="x")
+
+        cls.monitor = _dispositivo_de_prueba(cls.registrador, categoria="MEDICO")
+        cls.monitor.criticidad = CriticidadDispositivo.ALTA
+        cls.monitor.save(update_fields=["criticidad"])
+
+        CategoriaEquipo.objects.create(nombre="SIN CLASIFICAR PAPEL")
+        cls.equipo_sin_area = _dispositivo_de_prueba(
+            cls.recibe, categoria="SIN CLASIFICAR PAPEL"
+        )
+
+    def _papel(self, **cambios):
+        datos = {
+            "recibido_por": self.recibe,
+            "solicitado_por": "Dra. Lopez",
+            "fecha_solicitud": timezone.localdate(),
+            "asignado_a": self.biomedico,
+            "dispositivo": self.monitor,
+            "problema": "No enciende.",
+        }
+        datos.update(cambios)
+        return crear_ticket_de_papel(**datos)
+
+    def _datos_del_formulario(self, **cambios):
+        datos = {
+            "solicitado_por": "Dra. Lopez",
+            "fecha_solicitud": timezone.localdate().isoformat(),
+            "dispositivo": str(self.monitor.pk),
+            "asignado_a": str(self.biomedico.pk),
+            "problema": "No enciende.",
+        }
+        datos.update(cambios)
+        return datos
+
+    # ---- Servicio ------------------------------------------------------
+
+    def test_el_ticket_de_papel_toma_numero_de_la_misma_serie(self):
+        digital = crear_ticket(
+            self.recibe,
+            dispositivo=self.monitor,
+            asignado_a=self.biomedico,
+            problema="Pantalla rota.",
+        )
+        papel = self._papel()
+        siguiente = crear_ticket(
+            self.recibe,
+            dispositivo=self.monitor,
+            asignado_a=self.biomedico,
+            problema="Otra falla.",
+        )
+
+        self.assertEqual(papel.anio, digital.anio)
+        self.assertEqual(papel.correlativo, digital.correlativo + 1)
+        self.assertEqual(siguiente.correlativo, papel.correlativo + 1)
+        self.assertEqual(CorrelativoTicket.objects.filter(anio=papel.anio).count(), 1)
+
+    def test_el_papel_fechado_en_otro_anio_se_numera_con_el_anio_de_hoy(self):
+        # El numero lo da el dia en que se digita: si saliera del papel, el
+        # papel de diciembre digitado en enero rompería la serie de ese anio.
+        papel = self._papel(
+            fecha_solicitud=timezone.localdate() - datetime.timedelta(days=400)
+        )
+        self.assertEqual(papel.anio, timezone.localdate().year)
+
+    def test_el_ticket_de_papel_queda_a_nombre_de_quien_lo_pidio_sin_usuario(self):
+        papel = self._papel()
+
+        self.assertEqual(papel.origen, OrigenOrdenTrabajo.PAPEL)
+        self.assertIsNone(papel.solicitante)
+        self.assertEqual(papel.solicitado_por, "Dra. Lopez")
+        self.assertEqual(papel.creado_por, self.recibe)
+        self.assertEqual(papel.estado, EstadoTicket.PEDIDO)
+
+    def test_quien_digita_elige_a_la_persona_que_lo_hara(self):
+        papel = self._papel(
+            asignado_a=self.soporte, dispositivo=None, equipo_descrito="Impresora"
+        )
+        self.assertEqual(papel.asignado_a, self.soporte)
+        self.assertNotEqual(papel.asignado_a, self.recibe)
+
+    def test_con_equipo_registrado_el_area_y_la_criticidad_salen_del_equipo(self):
+        papel = self._papel()
+        self.assertEqual(papel.area_destino, self.u_biomedico)
+        self.assertEqual(papel.criticidad, CriticidadDispositivo.ALTA)
+
+    def test_sin_equipo_registrado_la_criticidad_nace_nula_y_el_area_es_la_de_la_persona(self):
+        papel = self._papel(
+            dispositivo=None, equipo_descrito="Impresora", asignado_a=self.soporte
+        )
+        self.assertIsNone(papel.criticidad)
+        self.assertEqual(papel.area_destino, self.u_soporte)
+
+    def test_el_ticket_de_papel_deja_su_linea_en_la_bitacora(self):
+        papel = self._papel()
+        linea = MovimientoTicket.objects.get(ticket=papel)
+
+        self.assertEqual(linea.tipo, TipoMovimientoTicket.ESTADO)
+        self.assertEqual(linea.valor_nuevo, "Pedido")
+        self.assertEqual(linea.hecho_por, self.recibe)
+        self.assertIn("papel", linea.motivo.lower())
+        self.assertIn("Dra. Lopez", linea.motivo)
+
+    def test_el_ticket_de_papel_exige_el_nombre_de_quien_lo_pidio(self):
+        for vacio in ("", "   "):
+            with self.assertRaises(ValidationError) as contexto:
+                self._papel(solicitado_por=vacio)
+            self.assertIn("solicitado_por", contexto.exception.message_dict)
+        self.assertFalse(TicketMantenimiento.objects.exists())
+
+    def test_el_ticket_de_papel_guarda_la_fecha_en_que_se_pidio_no_la_de_hoy(self):
+        antes = timezone.localdate() - datetime.timedelta(days=9)
+        papel = self._papel(fecha_solicitud=antes)
+        papel.refresh_from_db()
+        self.assertEqual(papel.fecha_solicitud, antes)
+        self.assertNotEqual(papel.fecha_solicitud, timezone.localdate())
+
+    def test_la_fecha_de_solicitud_no_puede_ser_futura(self):
+        manana = timezone.localdate() + datetime.timedelta(days=1)
+        with self.assertRaises(ValidationError) as contexto:
+            self._papel(fecha_solicitud=manana)
+        self.assertIn("fecha_solicitud", contexto.exception.message_dict)
+
+    def test_un_papel_que_falla_no_quema_el_numero(self):
+        # Si el numero se pidiera en una transaccion y el alta en otra, este
+        # fallo dejaria el 1 gastado y el siguiente saldria como 2.
+        with self.assertRaises(ValidationError):
+            self._papel(solicitado_por="")
+        self.assertFalse(CorrelativoTicket.objects.filter(ultimo__gt=0).exists())
+        self.assertEqual(self._papel().correlativo, 1)
+
+    def test_un_equipo_sin_area_responsable_se_dice_en_vez_de_reventar(self):
+        with self.assertRaises(ValueError) as contexto:
+            self._papel(dispositivo=self.equipo_sin_area)
+        self.assertIn("área", str(contexto.exception))
+        self.assertFalse(TicketMantenimiento.objects.exists())
+        self.assertFalse(CorrelativoTicket.objects.filter(ultimo__gt=0).exists())
+
+    def test_sin_equipo_y_con_una_persona_sin_area_se_dice_y_no_se_crea(self):
+        with self.assertRaises(ValueError):
+            self._papel(
+                dispositivo=None, equipo_descrito="Impresora", asignado_a=self.auxiliar
+            )
+        self.assertFalse(TicketMantenimiento.objects.exists())
+
+    def test_quien_no_atiende_tickets_no_los_digita(self):
+        with self.assertRaises(PermissionError):
+            self._papel(recibido_por=self.auxiliar)
+        self.assertFalse(TicketMantenimiento.objects.exists())
+
+    # ---- Formulario ----------------------------------------------------
+
+    def test_el_formulario_pide_el_nombre_y_la_fecha(self):
+        formulario = TicketDePapelForm(
+            self._datos_del_formulario(solicitado_por=" ", fecha_solicitud=""),
+            usuario=self.recibe,
+        )
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("solicitado_por", formulario.errors)
+        self.assertIn("fecha_solicitud", formulario.errors)
+
+    def test_el_formulario_rechaza_la_fecha_futura(self):
+        manana = timezone.localdate() + datetime.timedelta(days=1)
+        formulario = TicketDePapelForm(
+            self._datos_del_formulario(fecha_solicitud=manana.isoformat()),
+            usuario=self.recibe,
+        )
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("fecha_solicitud", formulario.errors)
+
+    def test_el_formulario_acepta_un_papel_completo(self):
+        formulario = TicketDePapelForm(self._datos_del_formulario(), usuario=self.recibe)
+        self.assertTrue(formulario.is_valid(), formulario.errors)
+
+    def test_el_formulario_exige_equipo_registrado_o_descrito(self):
+        formulario = TicketDePapelForm(
+            self._datos_del_formulario(dispositivo=""), usuario=self.recibe
+        )
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("equipo_descrito", formulario.errors)
+
+    def test_el_formulario_no_deja_describir_a_mano_un_equipo_registrado(self):
+        formulario = TicketDePapelForm(
+            self._datos_del_formulario(equipo_descrito="Monitor"), usuario=self.recibe
+        )
+        self.assertFalse(formulario.is_valid())
+
+    def test_el_formulario_avisa_del_equipo_sin_area_responsable(self):
+        formulario = TicketDePapelForm(
+            self._datos_del_formulario(dispositivo=str(self.equipo_sin_area.pk)),
+            usuario=self.recibe,
+        )
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("categoría", " ".join(formulario.non_field_errors()))
+
+    def test_el_formulario_no_ofrece_a_quien_no_es_de_mantenimiento(self):
+        formulario = TicketDePapelForm(
+            self._datos_del_formulario(asignado_a=str(self.auxiliar.pk)),
+            usuario=self.recibe,
+        )
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("asignado_a", formulario.errors)
+
+    def test_con_equipo_la_persona_debe_ser_del_area_que_lo_atiende(self):
+        formulario = TicketDePapelForm(
+            self._datos_del_formulario(asignado_a=str(self.soporte.pk)),
+            usuario=self.recibe,
+        )
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("asignado_a", formulario.errors)
+
+    def test_sin_equipo_la_persona_puede_ser_de_cualquier_area(self):
+        formulario = TicketDePapelForm(
+            self._datos_del_formulario(
+                dispositivo="",
+                equipo_descrito="Impresora",
+                asignado_a=str(self.soporte.pk),
+            ),
+            usuario=self.recibe,
+        )
+        self.assertTrue(formulario.is_valid(), formulario.errors)
+
+    # ---- Pantalla ------------------------------------------------------
+
+    def test_quien_atiende_ve_la_pantalla_del_papel(self):
+        self.client.force_login(self.recibe)
+        respuesta = self.client.get(reverse("ticket_papel_equipos"))
+        self.assertEqual(respuesta.status_code, 200)
+
+    def test_un_solicitante_cualquiera_no_levanta_tickets_de_papel(self):
+        self.client.force_login(self.auxiliar)
+        url = reverse("ticket_papel_equipos")
+
+        self.assertRedirects(
+            self.client.get(url),
+            reverse("acceso_denegado"),
+            fetch_redirect_response=False,
+        )
+        self.assertRedirects(
+            self.client.post(url, self._datos_del_formulario()),
+            reverse("acceso_denegado"),
+            fetch_redirect_response=False,
+        )
+        self.assertFalse(TicketMantenimiento.objects.exists())
+
+    def test_un_anonimo_no_levanta_tickets_de_papel(self):
+        respuesta = self.client.post(
+            reverse("ticket_papel_equipos"), self._datos_del_formulario()
+        )
+        self.assertEqual(respuesta.status_code, 302)
+        self.assertFalse(TicketMantenimiento.objects.exists())
+
+    def test_la_pantalla_crea_el_ticket_y_vuelve_a_la_cola(self):
+        self.client.force_login(self.recibe)
+        respuesta = self.client.post(
+            reverse("ticket_papel_equipos"), self._datos_del_formulario()
+        )
+        self.assertRedirects(
+            respuesta, reverse("cola_tickets_equipos"), fetch_redirect_response=False
+        )
+        ticket = TicketMantenimiento.objects.get()
+        self.assertEqual(ticket.origen, OrigenOrdenTrabajo.PAPEL)
+        self.assertEqual(ticket.creado_por, self.recibe)
+        self.assertEqual(ticket.asignado_a, self.biomedico)
+
+    def test_la_pantalla_con_datos_malos_repinta_sin_crear_nada(self):
+        self.client.force_login(self.recibe)
+        respuesta = self.client.post(
+            reverse("ticket_papel_equipos"),
+            self._datos_del_formulario(solicitado_por=""),
+        )
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertIn("solicitado_por", respuesta.context["formulario"].errors)
+        self.assertFalse(TicketMantenimiento.objects.exists())

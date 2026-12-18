@@ -1,0 +1,62 @@
+{% extends 'core/base.html' %}
+{% load static %}
+
+{# Lo digita quien recibe el papel o la llamada. Los campos se recorren en
+   bloque: lo que se pregunta lo decide el formulario. #}
+
+{% block title %}Solicitud en papel{% endblock title %}
+
+{% block content %}
+<div class="contenedor2 equipos-pagina">
+    <div class="equipos-listado__encabezado">
+        <div class="equipos-listado__titulo">
+            <div class="tituloFormulario">
+                <div class="equipos-encabezado-superior">
+                    <div class="tituloFormulario-texto">
+                        <i class="bi bi-tools"></i>
+                        <h2 class="sin-margen">Solicitud en papel o por teléfono</h2>
+                    </div>
+                    <a class="equipos-volver equipos-encabezado-volver"
+                       href="{% url 'cola_tickets_equipos' %}">
+                        <i class="bi bi-arrow-left"></i>
+                        Cola de encargos
+                    </a>
+                </div>
+                <div class="tituloFormulario-subrallado"></div>
+            </div>
+        </div>
+    </div>
+
+    <p class="equipos-mantenimiento__nota">
+        Escriba el nombre de quien lo pidió y la fecha del papel. Elija el
+        equipo si está registrado; si no, escriba su nombre. Usted elige a la
+        persona que lo va a atender.
+    </p>
+
+    <form class="equipos-orden__agregar" method="post">
+        {% csrf_token %}
+
+        {% if formulario.non_field_errors %}
+            <p class="equipos-orden__error">{{ formulario.non_field_errors }}</p>
+        {% endif %}
+
+        {% for campo in formulario %}
+            <div class="equipos-orden__campo">
+                <label for="{{ campo.id_for_label }}">{{ campo.label }}</label>
+                {{ campo }}
+                {% if campo.help_text %}
+                    <small class="equipos-mantenimiento__nota">{{ campo.help_text }}</small>
+                {% endif %}
+                {% if campo.errors %}
+                    <p class="equipos-orden__error">{{ campo.errors }}</p>
+                {% endif %}
+            </div>
+        {% endfor %}
+
+        <button type="submit" class="formularioBotones-boton">
+            <i class="bi bi-journal-plus"></i>
+            Registrar solicitud
+        </button>
+    </form>
+</div>
+{% endblock content %}

@@ -33,10 +33,15 @@ from equipos.models import (
     EstadoTicket,
     MovimientoTicket,
     OrdenTrabajoMantenimiento,
+    OrigenOrdenTrabajo,
     TicketMantenimiento,
     TipoMovimientoTicket,
 )
-from equipos.permisos import areas_visibles, puede_actuar_sobre_ticket
+from equipos.permisos import (
+    areas_visibles,
+    puede_actuar_sobre_ticket,
+    puede_atender_tickets,
+)
 from equipos.services.area_service import unidad_de
 
 # Cuanto puede separar a dos encargos para seguir siendo la misma salida. El
@@ -800,3 +805,103 @@ def sincronizar_con_la_orden(orden, usuario=None):
             movidos += 1
 
     return movidos
+
+
+def crear_ticket_de_papel(
+    recibido_por,
+    solicitado_por,
+    fecha_solicitud,
+    asignado_a,
+    dispositivo=None,
+    equipo_descrito="",
+    ficha_o_inventario="",
+    problema="",
+):
+    """Digita en la cola una solicitud que llego en papel o por telefono.
+
+    Hay personal sin usuario en el sistema, y su pedido tiene que entrar en la
+    misma cola y con la misma serie de numeros que los digitales: dos series
+    serian dos cuentas paralelas del mismo trabajo y los reportes del periodo
+    no dirian nada. Por eso numera con el mismo correlativo del anio.
+
+    Diferencias con `crear_ticket`, todas porque quien pide no esta:
+
+    - Quien elige a la persona que lo hara es quien digita (`asignado_a`).
+    - No hay solicitante: guarda el nombre escrito en el papel y quien lo
+      recibio queda como `creado_por`.
+    - Guarda la fecha en que se pidio y no la de hoy: el papel puede haber
+      esperado dias en un cajon.
+    - El numero sale del anio en que se digita, no del que dice el papel:
+      si saliera de la fecha del papel, el de diciembre digitado en enero
+      metería un numero en una serie ya cerrada.
+
+    Con equipo registrado el area sale de su categoria y la criticidad del
+    equipo, igual que en el pedido digital. Sin equipo el area es la de la
+    persona elegida -como cuando se reasigna: el area se va con la persona- y
+    la criticidad nace nula para que la ponga quien acepte.
+
+    Una categoria sin area responsable, o una persona sin area, se dice con
+    un `ValueError` claro: dejar el area vacia llegaria a la base como un
+    `ValidationError` del modelo hablando de un campo que el usuario no ve.
+
+    El numero se pide dentro de la misma transaccion que inserta, y la linea
+    de bitacora tambien: si algo falla, no queda un hueco en la serie ni un
+    ticket sin su primera linea.
+    """
+    if not puede_atender_tickets(recibido_por):
+        raise PermissionError("Solo quien atiende encargos puede digitar un papel.")
+
+    if dispositivo is not None:
+        area_destino = area_que_atiende(dispositivo)
+        criticidad = dispositivo.criticidad
+
+        if area_destino is None:
+            raise ValueError(
+                "Ese equipo pertenece a una categoría que todavía no tiene área "
+                "responsable, así que el encargo no llegaría a nadie. Avise a "
+                "Equipos para que le asignen el área a esa categoría."
+            )
+    else:
+        area_destino = unidad_de(asignado_a)
+        criticidad = None
+
+        if area_destino is None:
+            raise ValueError(
+                f"{_nombre_de(asignado_a)} no pertenece a ningún área de "
+                "mantenimiento, así que el encargo no le llegaría a nadie."
+            )
+
+    hoy = timezone.localdate()
+
+    with transaction.atomic():
+        ticket = TicketMantenimiento(
+            origen=OrigenOrdenTrabajo.PAPEL,
+            dispositivo=dispositivo,
+            equipo_descrito=equipo_descrito,
+            ficha_o_inventario=ficha_o_inventario,
+            area_destino=area_destino,
+            asignado_a=asignado_a,
+            criticidad=criticidad,
+            problema=problema,
+            solicitante=None,
+            solicitado_por=solicitado_por,
+            creado_por=recibido_por,
+            fecha_solicitud=fecha_solicitud,
+            anio=hoy.year,
+            correlativo=siguiente_correlativo(hoy.year),
+        )
+        ticket.save()
+
+        anotar_movimiento(
+            ticket,
+            TipoMovimientoTicket.ESTADO,
+            "",
+            ticket.get_estado_display(),
+            recibido_por,
+            motivo=(
+                f"Recibido en papel de {ticket.solicitado_por}, "
+                f"fechado el {fecha_solicitud:%d/%m/%Y}."
+            ),
+        )
+
+    return ticket

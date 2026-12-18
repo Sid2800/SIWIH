@@ -15,7 +15,8 @@
 #   views_tickets.py       los dos lados del mostrador de los encargos: la
 #                          zona del solicitante (con el retiro de su propia
 #                          solicitud) y la cola de quien atiende, con aceptar,
-#                          reasignar y rechazar
+#                          reasignar y rechazar, y la digitacion de las que
+#                          llegan en papel o por telefono
 
 # MediaService no es una vista, pero se reexporta a proposito: hay codigo que
 # lo sustituye por un doble apuntando a equipos.views.MediaService, y quitarlo
@@ -97,6 +98,7 @@ from .views_tickets import (
     reasignar_ticket_vista,
     rechazar_ticket_vista,
     retirar_ticket_vista,
+    ticket_papel,
 )
 from .views_inventario import (
     agregar_imagen_dispositivo,
@@ -187,4 +189,5 @@ __all__ = [
     "reasignar_ticket_vista",
     "rechazar_ticket_vista",
     "retirar_ticket_vista",
+    "ticket_papel",
 ]

@@ -19,6 +19,9 @@
 # la persona elegida puede no estar de turno). Retirar no lleva ninguno de los
 # tres: es del solicitante, y que la solicitud sea suya lo comprueba el
 # servicio.
+#
+# El papel y el telefono entran por el lado de quien atiende: quien digita no
+# es el solicitante, asi que la pantalla pide `exige_atender_tickets`.
 
 
 from urllib.parse import urlencode
@@ -34,7 +37,12 @@ from .decorators import (
     exige_poder_reasignar_el_ticket,
     exige_poder_ver_el_ticket,
 )
-from .forms import AceptarTicketForm, PedirAyudaForm, ReasignarTicketForm
+from .forms import (
+    AceptarTicketForm,
+    PedirAyudaForm,
+    ReasignarTicketForm,
+    TicketDePapelForm,
+)
 from .models import EstadoTicket, TicketMantenimiento
 from .permisos import (
     puede_actuar_sobre_ticket,
@@ -46,6 +54,7 @@ from .services.ticket_service import (
     aceptar_ticket,
     cola_de,
     crear_ticket,
+    crear_ticket_de_papel,
     equipos_a_cargo_de,
     reasignar_ticket,
     rechazar_ticket,
@@ -477,3 +486,50 @@ def retirar_ticket_vista(request, ticket_id):
     )
 
     return redirect("mis_tickets_equipos")
+
+
+@exige_atender_tickets
+@registrar_errores_vista("Error al digitar la solicitud en papel")
+def ticket_papel(request):
+    """Digita una solicitud que llego en papel o por telefono.
+
+    Cuelga de la cola y no de la zona del solicitante porque quien la usa es
+    quien recibe el papel: el solicitante no tiene usuario, y es quien digita
+    el que elige a la persona que lo hara. Al guardar vuelve a la cola, donde
+    el encargo ya figura con su numero en la misma serie que los digitales.
+
+    La categoria sin area responsable ya la frena el formulario; el
+    `ValueError` del servicio queda como segunda red, para que ninguna de las
+    dos rutas llegue a la base con el area vacia.
+    """
+    formulario = TicketDePapelForm(request.POST or None, usuario=request.user)
+
+    if request.method == "POST" and formulario.is_valid():
+        datos = formulario.cleaned_data
+
+        try:
+            ticket = crear_ticket_de_papel(
+                request.user,
+                datos["solicitado_por"],
+                datos["fecha_solicitud"],
+                datos["asignado_a"],
+                dispositivo=datos.get("dispositivo"),
+                equipo_descrito=datos.get("equipo_descrito", ""),
+                ficha_o_inventario=datos.get("ficha_o_inventario", ""),
+                problema=datos["problema"],
+            )
+        except ValueError as error:
+            formulario.add_error(None, str(error))
+        else:
+            messages.success(
+                request,
+                f"La solicitud de {ticket.solicitado_por} quedó pedida con el "
+                f"número {ticket.numero_ticket}.",
+            )
+            return redirect("cola_tickets_equipos")
+
+    return render(
+        request,
+        "equipos/ticket_papel_equipos.html",
+        {"formulario": formulario},
+    )
