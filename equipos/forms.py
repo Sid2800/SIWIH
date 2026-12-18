@@ -2639,6 +2639,62 @@ class AceptarTicketForm(forms.Form):
         )
 
 
+class ReasignarTicketForm(forms.Form):
+    """A quien se le pasa el encargo, y por que.
+
+    Es la valvula del diseno y no un extra: en mantenimiento rotan por turno
+    y el sistema no sabe quien esta de guardia, asi que el encargo no puede
+    quedarse en manos de quien no esta. Por eso se ofrece a cualquiera de las
+    tres areas y no solo a las del area destino: el destino sale de lo que el
+    equipo ES y no de lo que se averio, y la fuente quemada de una
+    computadora llega a soporte aunque la arregle mantenimiento.
+
+    Quien ya lo tiene queda fuera de la lista: reasignarselo a si mismo no
+    mueve nada y deja una linea de bitacora que no dice nada.
+
+    El motivo es opcional. Exigirlo convertiria el traspaso en un tramite, y
+    lo que no puede pasar es que no se traspase.
+    """
+
+    asignado_a = forms.ModelChoiceField(
+        queryset=User.objects.none(),
+        label="¿A quién se le pasa?",
+        empty_label="Seleccione a la persona",
+        widget=forms.Select(attrs={"class": "formularioCampo-select"}),
+        help_text="Puede ser de otra área: el área que atiende se va con la persona.",
+    )
+    motivo = forms.CharField(
+        required=False,
+        label="Motivo",
+        widget=forms.TextInput(
+            attrs={
+                "class": "formularioCampo-text",
+                "placeholder": "Por ejemplo: no está en el turno",
+                "maxlength": 250,
+            },
+        ),
+    )
+
+    def __init__(self, *args, ticket=None, usuario=None, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        self.ticket = ticket
+        self.usuario = usuario
+
+        personas = User.objects.filter(
+            is_active=True,
+            pk__in=usuarios_en_areas(AREAS_DE_MANTENIMIENTO),
+        )
+
+        if ticket is not None and ticket.asignado_a_id:
+            personas = personas.exclude(pk=ticket.asignado_a_id)
+
+        self.fields["asignado_a"].queryset = personas.distinct().order_by(
+            "first_name", "username"
+        )
+        self.fields["asignado_a"].label_from_instance = _nombre_de_usuario
+
+
 def _nombre_de_orden(orden, es_de_la_misma_salida):
     """Como se lee una hoja en el desplegable, marcando la de la misma salida."""
     texto = f"{orden.numero_orden} · {orden.tipo.nombre} · {orden.fecha:%d/%m/%Y}"

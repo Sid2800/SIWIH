@@ -234,6 +234,24 @@ def puede_actuar_sobre_ticket(user, ticket):
     return ticket.asignado_a_id == user.pk or puede_ver_todas_las_areas(user)
 
 
+def puede_ver_el_ticket(user, ticket):
+    """Abrir el encargo: quien puede actuar sobre el o quien puede reasignarlo.
+
+    Es el mas holgado de los tres candados del ticket, y existe aparte en vez
+    de ensanchar `puede_actuar_sobre_ticket` -que sigue siendo el de aceptar y
+    rechazar- porque un permiso que quiere decir dos cosas acaba concediendo
+    la mas holgada en toda ruta que lo lleve.
+
+    Sin el, el companero del area ve el encargo en el bloque "de su area" y no
+    puede abrirlo, de modo que tampoco puede reasignarlo: la valvula del
+    diseno quedaria desactivada justo cuando hace falta, que es cuando la
+    persona elegida no esta de turno.
+    """
+    return puede_actuar_sobre_ticket(user, ticket) or puede_reasignar_ticket(
+        user, ticket
+    )
+
+
 def puede_reasignar_ticket(user, ticket):
     """Pasar el ticket a otra persona: cualquiera del area destino o sus hermanas.
 

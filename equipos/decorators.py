@@ -35,6 +35,7 @@ from .permisos import (
     puede_editar_equipos,
     puede_reasignar_ticket,
     puede_usar_formularios_equipos,
+    puede_ver_el_ticket,
     puede_visualizar_equipos,
 )
 
@@ -246,6 +247,18 @@ exige_pertenencia_al_ticket_json = _exigir_pertenencia(
     puede_actuar_sobre_ticket,
     "Ese encargo es de otra persona.",
     como_json=True,
+)
+# Abrir el detalle es el mas holgado de los tres a proposito: el companero
+# del area tiene que poder entrar para reasignar, porque la persona elegida
+# puede no estar de turno. No se hace ensanchando `puede_actuar_sobre_ticket`,
+# que seguiria siendo el candado de aceptar: un decorador no puede querer
+# decir dos cosas.
+exige_poder_ver_el_ticket = _exigir_pertenencia(
+    _ticket_de_la_url,
+    {"ticket_id"},
+    puede_ver_el_ticket,
+    "Ese encargo es de otra área.",
+    como_json=False,
 )
 exige_poder_reasignar_el_ticket = _exigir_pertenencia(
     _ticket_de_la_url,

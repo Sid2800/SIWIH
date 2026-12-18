@@ -2598,6 +2598,17 @@ class TicketMantenimiento(models.Model):
         ).strip():
             errores["motivo_rechazo"] = "Indique por qué se rechaza el ticket."
 
+        # Lo mismo que exige la orden de trabajo, y por el mismo motivo: quien
+        # pidio en papel no tiene usuario en el sistema, asi que su nombre es
+        # lo unico que queda de el. Se exige aqui y no al aceptar porque
+        # aceptar copia el nombre a la orden, y la orden lo exige: sin esta
+        # regla el encargo se guarda, y el error salta despues desde el fondo
+        # de `orden.save()` diciendo lo que le falta a la orden.
+        if self.origen == OrigenOrdenTrabajo.PAPEL and not self.solicitado_por:
+            errores["solicitado_por"] = (
+                "Una solicitud en papel necesita el nombre de quien la pidió."
+            )
+
         if errores:
             raise ValidationError(errores)
 

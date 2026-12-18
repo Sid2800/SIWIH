@@ -53,6 +53,7 @@ from .permisos import (
     puede_atender_tickets,
     puede_pedir_ayuda,
     puede_reasignar_ticket,
+    puede_ver_el_ticket,
     puede_visualizar_equipos,
 )
 from .services.garantia_service import calcular_estado_garantia
@@ -66,11 +67,16 @@ from .services.ticket_service import (
     enlazar_equipo_al_ticket,
     equipos_a_cargo_de,
     ordenes_enganchables,
+    reasignar_ticket,
+    rechazar_ticket,
+    retirar_ticket,
     siguiente_correlativo,
+    sincronizar_con_la_orden,
     turno_de,
 )
 from .forms import (
     AceptarTicketForm,
+    ReasignarTicketForm,
     ColoresOrdenadosField,
     DispositivoCreateForm,
     EquipoEnOrdenForm,
@@ -4617,6 +4623,10 @@ class ZonaDelSolicitanteTests(TestCase):
 
         cls.tecnico_biomedico = tecnico("zz_zona_bio", cls.u_biomedico)
         cls.tecnico_soporte = tecnico("zz_zona_sop", cls.u_soporte)
+        # Un companero del mismo turno y un tecnico de otra area: la
+        # reasignacion es justamente lo que cruza de un area a la otra.
+        cls.otro_biomedico = tecnico("zz_zona_bio2", cls.u_biomedico)
+        cls.tecnico_mantenimiento = tecnico("zz_zona_man", cls.u_mantenimiento)
 
         cls.ubicacion = ExpedienteUbicacion.objects.create(
             unidad_no_clinica=unidad("BODEGA ZONA DE PRUEBA", "BZP"),
@@ -5716,3 +5726,436 @@ class ZonaDelSolicitanteTests(TestCase):
 
         self.assertEqual(respuesta.status_code, 200)
         self.assertNotContains(respuesta, reverse("cola_tickets_equipos"))
+
+    # ---- Reasignar -------------------------------------------------------
+
+    def test_reasignar_a_otra_area_mueve_el_area_destino(self):
+        # El destino sale de lo que el equipo ES, no de lo que se averio: la
+        # fuente de poder quemada de una computadora llega a soporte, y
+        # soporte tiene que poder pasarsela a mantenimiento.
+        ticket = self._pedir_por(self.monitor_critico)
+
+        reasignar_ticket(ticket, self.tecnico_mantenimiento, self.tecnico_biomedico)
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.asignado_a_id, self.tecnico_mantenimiento.pk)
+        self.assertEqual(ticket.area_destino.nombre_unidad, "MANTENIMIENTO")
+
+    def test_reasignar_queda_en_la_bitacora_de_quien_a_quien(self):
+        ticket = self._pedir_por(self.monitor_critico)
+
+        reasignar_ticket(
+            ticket,
+            self.otro_biomedico,
+            self.tecnico_biomedico,
+            motivo="No está en el turno.",
+        )
+
+        movimiento = ticket.movimientos.filter(
+            tipo=TipoMovimientoTicket.ASIGNACION
+        ).last()
+        self.assertIsNotNone(movimiento)
+        self.assertIn("zz_zona_bio", movimiento.valor_anterior)
+        self.assertIn("zz_zona_bio2", movimiento.valor_nuevo)
+        self.assertEqual(movimiento.motivo, "No está en el turno.")
+        self.assertEqual(movimiento.hecho_por_id, self.tecnico_biomedico.pk)
+
+    def test_reasignar_a_alguien_de_la_misma_area_no_mueve_el_area_destino(self):
+        ticket = self._pedir_por(self.monitor_critico)
+
+        reasignar_ticket(ticket, self.otro_biomedico, self.tecnico_biomedico)
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.area_destino.nombre_unidad, "BIOMEDICO")
+
+    def test_no_se_reasigna_un_ticket_ya_aceptado(self):
+        ticket, _ = self._orden_abierta_de(self.monitor_critico)
+
+        with self.assertRaisesMessage(ValueError, "ya no está pedido"):
+            reasignar_ticket(ticket, self.otro_biomedico, self.tecnico_biomedico)
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.asignado_a_id, self.tecnico_biomedico.pk)
+
+    def test_no_se_reasigna_a_quien_no_es_de_ninguna_area_de_mantenimiento(self):
+        # Pasarselo al auxiliar que lo pidio seria perder el encargo: nadie
+        # de mantenimiento volveria a verlo en su cola.
+        ticket = self._pedir_por(self.monitor_critico)
+
+        with self.assertRaisesMessage(ValueError, "no pertenece a ningún área"):
+            reasignar_ticket(ticket, self.auxiliar, self.tecnico_biomedico)
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.asignado_a_id, self.tecnico_biomedico.pk)
+
+    def test_un_ticket_asignado_a_quien_ya_no_esta_en_el_area_sigue_siendo_reasignable(
+        self,
+    ):
+        # Review Focus 3: le quitaron el perfil del area a la persona elegida
+        # entre que se eligio y se acepto. El encargo no puede quedarse en
+        # manos de quien ya no esta, asi que el companero del area tiene que
+        # poder verlo, abrirlo y moverlo.
+        from usuario.models import PerfilUnidad
+
+        ticket = self._pedir_por(self.monitor_critico)
+        PerfilUnidad.objects.filter(usuario=self.tecnico_biomedico).delete()
+
+        self.assertTrue(puede_reasignar_ticket(self.otro_biomedico, ticket))
+        self.assertIn(
+            ticket.pk,
+            {suyo.pk for suyo in cola_de(self.otro_biomedico)["del_area"]},
+        )
+
+        self.client.force_login(self.otro_biomedico)
+        respuesta = self.client.get(
+            reverse("detalle_ticket_equipos", args=[ticket.pk])
+        )
+        self.assertEqual(respuesta.status_code, 200)
+
+        self.client.post(
+            reverse("reasignar_ticket_equipos", args=[ticket.pk]),
+            {"asignado_a": str(self.otro_biomedico.pk)},
+        )
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.asignado_a_id, self.otro_biomedico.pk)
+
+    def test_el_companero_del_area_abre_el_detalle_pero_no_acepta(self):
+        # Los dos candados son distintos a proposito: ver para reasignar es
+        # del area, aceptar sigue siendo del asignado.
+        ticket = self._pedir_por(self.monitor_critico)
+
+        self.assertTrue(puede_ver_el_ticket(self.otro_biomedico, ticket))
+        self.assertFalse(puede_actuar_sobre_ticket(self.otro_biomedico, ticket))
+
+        self.client.force_login(self.otro_biomedico)
+        respuesta = self.client.post(
+            reverse("aceptar_ticket_equipos", args=[ticket.pk])
+        )
+
+        self.assertRedirects(
+            respuesta, reverse("acceso_denegado"), fetch_redirect_response=False
+        )
+
+    def test_quien_es_de_otra_area_no_abre_el_detalle(self):
+        ticket = self._pedir_por(self.monitor_critico)
+        self.assertFalse(puede_ver_el_ticket(self.tecnico_soporte, ticket))
+
+        self.client.force_login(self.tecnico_soporte)
+        respuesta = self.client.get(
+            reverse("detalle_ticket_equipos", args=[ticket.pk])
+        )
+
+        self.assertRedirects(
+            respuesta, reverse("acceso_denegado"), fetch_redirect_response=False
+        )
+
+    def test_el_detalle_ofrece_reasignar_a_quien_puede(self):
+        ticket = self._pedir_por(self.monitor_critico)
+        self.client.force_login(self.otro_biomedico)
+
+        respuesta = self.client.get(
+            reverse("detalle_ticket_equipos", args=[ticket.pk])
+        )
+
+        self.assertTrue(respuesta.context["puede_reasignar"])
+        self.assertContains(
+            respuesta, reverse("reasignar_ticket_equipos", args=[ticket.pk])
+        )
+
+    def test_el_formulario_de_reasignar_no_ofrece_al_mismo_asignado(self):
+        # Reasignar a quien ya lo tiene no mueve nada y ensucia la bitacora.
+        ticket = self._pedir_por(self.monitor_critico)
+
+        formulario = ReasignarTicketForm(
+            ticket=ticket, usuario=self.tecnico_biomedico
+        )
+        ofrecidos = set(formulario.fields["asignado_a"].queryset)
+
+        self.assertNotIn(self.tecnico_biomedico, ofrecidos)
+        self.assertIn(self.otro_biomedico, ofrecidos)
+        # De otra area si, porque la reasignacion cruza areas.
+        self.assertIn(self.tecnico_mantenimiento, ofrecidos)
+        self.assertNotIn(self.auxiliar, ofrecidos)
+
+    def test_quien_no_atiende_encargos_no_llega_al_404_al_reasignar(self):
+        # El candado de pertenencia deja pasar el objeto inexistente: encima
+        # tiene que ir el permiso de atender encargos.
+        self.client.force_login(self.auxiliar)
+
+        for ruta in ("reasignar_ticket_equipos", "rechazar_ticket_equipos"):
+            respuesta = self.client.post(reverse(ruta, args=[9999999]))
+            self.assertRedirects(
+                respuesta,
+                reverse("acceso_denegado"),
+                fetch_redirect_response=False,
+                msg_prefix=ruta,
+            )
+
+    # ---- Rechazar --------------------------------------------------------
+
+    def test_rechazar_exige_motivo(self):
+        ticket = self._pedir_por(self.monitor_critico)
+
+        with self.assertRaisesMessage(ValueError, "por qué se rechaza"):
+            rechazar_ticket(ticket, self.tecnico_biomedico, "   ")
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.PEDIDO)
+
+    def test_rechazar_guarda_el_motivo_y_lo_anota(self):
+        ticket = self._pedir_por(self.monitor_critico)
+
+        rechazar_ticket(
+            ticket, self.tecnico_biomedico, "El equipo es de otro hospital."
+        )
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.RECHAZADO)
+        self.assertEqual(ticket.motivo_rechazo, "El equipo es de otro hospital.")
+        movimiento = ticket.movimientos.filter(tipo=TipoMovimientoTicket.ESTADO).last()
+        self.assertEqual(movimiento.valor_nuevo, "Rechazado")
+        self.assertEqual(movimiento.motivo, "El equipo es de otro hospital.")
+
+    def test_un_ticket_rechazado_sale_de_la_cola(self):
+        ticket = self._pedir_por(self.monitor_critico)
+
+        rechazar_ticket(ticket, self.tecnico_biomedico, "No corresponde.")
+
+        self.assertNotIn(
+            ticket.pk, {suyo.pk for suyo in cola_de(self.tecnico_biomedico)["mios"]}
+        )
+
+    def test_no_se_rechaza_un_ticket_ya_aceptado(self):
+        # Aceptado ya hay una hoja abierta: el camino es anular la orden, no
+        # rechazar el encargo por detras.
+        ticket, _ = self._orden_abierta_de(self.monitor_critico)
+
+        with self.assertRaisesMessage(ValueError, "ya no está pedido"):
+            rechazar_ticket(ticket, self.tecnico_biomedico, "Me equivoqué.")
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.ACEPTADO)
+
+    def test_rechazar_desde_la_pantalla_sin_motivo_no_rechaza(self):
+        ticket = self._pedir_por(self.monitor_critico)
+        self.client.force_login(self.tecnico_biomedico)
+
+        self.client.post(
+            reverse("rechazar_ticket_equipos", args=[ticket.pk]), {"motivo": ""}
+        )
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.PEDIDO)
+
+    def test_rechazar_desde_la_pantalla_con_motivo_lo_rechaza(self):
+        ticket = self._pedir_por(self.monitor_critico)
+        self.client.force_login(self.tecnico_biomedico)
+
+        self.client.post(
+            reverse("rechazar_ticket_equipos", args=[ticket.pk]),
+            {"motivo": "Ese equipo no es del hospital."},
+        )
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.RECHAZADO)
+
+    def test_el_companero_del_area_no_rechaza_lo_que_no_le_encargaron(self):
+        # Rechazar es del asignado: el area puede moverlo, no descartarlo.
+        ticket = self._pedir_por(self.monitor_critico)
+        self.client.force_login(self.otro_biomedico)
+
+        respuesta = self.client.post(
+            reverse("rechazar_ticket_equipos", args=[ticket.pk]),
+            {"motivo": "No me parece."},
+        )
+
+        self.assertRedirects(
+            respuesta, reverse("acceso_denegado"), fetch_redirect_response=False
+        )
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.PEDIDO)
+
+    # ---- Retirar ---------------------------------------------------------
+
+    def test_el_solicitante_retira_su_ticket_mientras_nadie_lo_acepto(self):
+        # El caso del cable suelto: quien pidio se da cuenta de que ya no
+        # hace falta. Sin esto el encargo ocupa un turno para siempre.
+        ticket = self._pedir_por(self.monitor_critico)
+
+        retirar_ticket(ticket, self.auxiliar)
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.RETIRADO)
+        movimiento = ticket.movimientos.filter(tipo=TipoMovimientoTicket.ESTADO).last()
+        self.assertEqual(movimiento.valor_nuevo, "Retirado")
+        self.assertEqual(movimiento.hecho_por_id, self.auxiliar.pk)
+
+    def test_el_solicitante_no_retira_un_ticket_ya_aceptado(self):
+        ticket, _ = self._orden_abierta_de(self.monitor_critico)
+
+        with self.assertRaisesMessage(ValueError, "ya no está pedido"):
+            retirar_ticket(ticket, self.auxiliar)
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.ACEPTADO)
+
+    def test_otro_solicitante_no_retira_un_ticket_ajeno(self):
+        ticket = self._pedir_por(self.monitor_critico)
+
+        with self.assertRaisesMessage(ValueError, "solo lo retira quien lo pidió"):
+            retirar_ticket(ticket, self.otro_usuario)
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.PEDIDO)
+
+    def test_retirar_desde_mis_tickets_lo_retira(self):
+        ticket = self._pedir_por(self.monitor_critico)
+        self.client.force_login(self.auxiliar)
+
+        respuesta = self.client.post(
+            reverse("retirar_ticket_equipos", args=[ticket.pk])
+        )
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.RETIRADO)
+        self.assertRedirects(
+            respuesta,
+            reverse("mis_tickets_equipos"),
+            fetch_redirect_response=False,
+        )
+
+    def test_mis_tickets_ofrece_retirar_lo_que_todavia_espera(self):
+        # Una accion a la que nadie puede llegar no esta entregada.
+        ticket = self._pedir_por(self.monitor_critico)
+        self.client.force_login(self.auxiliar)
+
+        respuesta = self.client.get(reverse("mis_tickets_equipos"))
+
+        self.assertContains(
+            respuesta, reverse("retirar_ticket_equipos", args=[ticket.pk])
+        )
+
+    def test_mis_tickets_no_ofrece_retirar_lo_ya_aceptado(self):
+        ticket, _ = self._orden_abierta_de(self.monitor_critico)
+        self.client.force_login(self.auxiliar)
+
+        respuesta = self.client.get(reverse("mis_tickets_equipos"))
+
+        self.assertNotContains(
+            respuesta, reverse("retirar_ticket_equipos", args=[ticket.pk])
+        )
+
+    def test_otro_solicitante_no_retira_desde_la_pantalla(self):
+        ticket = self._pedir_por(self.monitor_critico)
+        self.client.force_login(self.otro_usuario)
+
+        self.client.post(reverse("retirar_ticket_equipos", args=[ticket.pk]))
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.PEDIDO)
+
+    # ---- La orden cerrada y la orden anulada ------------------------------
+
+    def _con_una_actividad(self, orden):
+        """Le pone a la hoja una linea de lo que se hizo, para poder cerrarla."""
+        actividad = ActividadMantenimiento.objects.create(
+            nombre="Revision del cable de alimentacion"
+        )
+        ActividadEnOrdenTrabajo.objects.create(
+            orden=orden,
+            actividad=actividad,
+            registrado_por=self.tecnico_biomedico,
+        )
+        return orden
+
+    def test_cerrar_la_orden_resuelve_sus_tickets(self):
+        ticket, orden = self._orden_abierta_de(self.monitor_critico)
+        OrdenTrabajoMantenimiento.objects.filter(pk=orden.pk).update(
+            estado=EstadoOrdenTrabajo.CERRADA
+        )
+        orden.refresh_from_db()
+
+        self.assertEqual(sincronizar_con_la_orden(orden), 1)
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.RESUELTO)
+        self.assertEqual(ticket.orden_id, orden.pk)
+        movimiento = ticket.movimientos.filter(tipo=TipoMovimientoTicket.ESTADO).last()
+        self.assertEqual(movimiento.valor_nuevo, "Resuelto")
+
+    def test_cerrar_la_orden_desde_la_pantalla_resuelve_sus_tickets(self):
+        # La sincronizacion tiene que estar enganchada donde la orden cambia
+        # de estado de verdad, no solo disponible en el servicio.
+        ticket, orden = self._orden_abierta_de(self.monitor_critico)
+        self._con_una_actividad(orden)
+        self.client.force_login(self.tecnico_biomedico)
+
+        self.client.post(reverse("cerrar_orden_equipos", args=[orden.pk]))
+
+        orden.refresh_from_db()
+        ticket.refresh_from_db()
+        self.assertEqual(orden.estado, EstadoOrdenTrabajo.CERRADA)
+        self.assertEqual(ticket.estado, EstadoTicket.RESUELTO)
+
+    def test_anular_la_orden_devuelve_sus_tickets_a_la_cola(self):
+        # Nunca se resolvieron: dejarlos aceptados los esconde de todos.
+        ticket, orden = self._orden_abierta_de(self.monitor_critico)
+        OrdenTrabajoMantenimiento.objects.filter(pk=orden.pk).update(
+            estado=EstadoOrdenTrabajo.ANULADA
+        )
+        orden.refresh_from_db()
+
+        self.assertEqual(sincronizar_con_la_orden(orden), 1)
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.PEDIDO)
+        # Vuelven a la cola de verdad: sin la hoja anulada colgando y sin la
+        # fecha que los haria figurar como el ultimo turno tomado.
+        self.assertIsNone(ticket.orden_id)
+        self.assertIsNone(ticket.fecha_aceptado)
+        self.assertIn(
+            ticket.pk, {suyo.pk for suyo in cola_de(self.tecnico_biomedico)["mios"]}
+        )
+
+    def test_una_orden_abierta_no_mueve_ninguno_de_sus_tickets(self):
+        ticket, orden = self._orden_abierta_de(self.monitor_critico)
+
+        self.assertEqual(sincronizar_con_la_orden(orden), 0)
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.ACEPTADO)
+
+    def test_sincronizar_no_toca_un_ticket_que_ya_se_resolvio(self):
+        # Se llama al cerrar y la pantalla puede repetir el POST: la segunda
+        # vez no tiene que escribir otra linea en la bitacora.
+        ticket, orden = self._orden_abierta_de(self.monitor_critico)
+        OrdenTrabajoMantenimiento.objects.filter(pk=orden.pk).update(
+            estado=EstadoOrdenTrabajo.CERRADA
+        )
+        orden.refresh_from_db()
+        sincronizar_con_la_orden(orden)
+        lineas = ticket.movimientos.count()
+
+        self.assertEqual(sincronizar_con_la_orden(orden), 0)
+        self.assertEqual(ticket.movimientos.count(), lineas)
+
+    # ---- El ticket en papel -----------------------------------------------
+
+    def test_un_ticket_de_papel_exige_el_nombre_de_quien_pidio(self):
+        # La orden ya lo exige: si el ticket no, aceptarlo revienta desde el
+        # fondo de `orden.save()` con un error que no dice que falta.
+        ticket = TicketMantenimiento(
+            dispositivo=self.monitor_critico,
+            area_destino=self.u_biomedico,
+            asignado_a=self.tecnico_biomedico,
+            problema="No enciende.",
+            origen=OrigenOrdenTrabajo.PAPEL,
+            creado_por=self.tecnico_biomedico,
+            anio=2026,
+            correlativo=99001,
+        )
+
+        with self.assertRaises(ValidationError) as fallo:
+            ticket.full_clean()
+
+        self.assertIn("solicitado_por", fallo.exception.message_dict)

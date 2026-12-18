@@ -44,6 +44,7 @@
                 <th>Se le pidió a</th>
                 <th>Estado</th>
                 <th>Su turno</th>
+                <th>Acción</th>
             </tr>
         </thead>
         <tbody>
@@ -68,7 +69,17 @@
                             {{ ticket.area_destino.nombre_unidad }}
                         </small>
                     </td>
-                    <td>{{ ticket.get_estado_display }}</td>
+                    <td>
+                        {{ ticket.get_estado_display }}
+                        {% if ticket.motivo_rechazo %}
+                            {# Quien pidio tiene que poder leer por que: una
+                               solicitud que desaparece sin explicacion lo
+                               devuelve al telefono. #}
+                            <small class="equipos-mantenimiento__nota">
+                                {{ ticket.motivo_rechazo }}
+                            </small>
+                        {% endif %}
+                    </td>
                     <td>
                         {% if ticket.turno %}
                             {% if ticket.turno.delante == 0 %}
@@ -85,10 +96,26 @@
                             &mdash;
                         {% endif %}
                     </td>
+                    <td>
+                        {% if ticket.puede_retirar %}
+                            {# Retirar cambia el estado: por POST y nunca por
+                               un enlace. #}
+                            <form method="post"
+                                  action="{% url 'retirar_ticket_equipos' ticket.pk %}">
+                                {% csrf_token %}
+                                <button type="submit" class="formularioBotones-boton">
+                                    <i class="bi bi-x-lg"></i>
+                                    Ya no lo necesito
+                                </button>
+                            </form>
+                        {% else %}
+                            &mdash;
+                        {% endif %}
+                    </td>
                 </tr>
             {% empty %}
                 <tr>
-                    <td colspan="6" class="equipos-mantenimiento__vacio">
+                    <td colspan="7" class="equipos-mantenimiento__vacio">
                         Todavía no ha pedido ayuda por ningún equipo.
                     </td>
                 </tr>

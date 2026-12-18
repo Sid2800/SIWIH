@@ -13,7 +13,9 @@
 #   views_garantias.py     panel de garantias y pausas por reparacion
 #   views_mantenimiento.py calendario, planes y ordenes de trabajo
 #   views_tickets.py       los dos lados del mostrador de los encargos: la
-#                          zona del solicitante y la cola de quien atiende
+#                          zona del solicitante (con el retiro de su propia
+#                          solicitud) y la cola de quien atiende, con aceptar,
+#                          reasignar y rechazar
 
 # MediaService no es una vista, pero se reexporta a proposito: hay codigo que
 # lo sustituye por un doble apuntando a equipos.views.MediaService, y quitarlo
@@ -92,6 +94,9 @@ from .views_tickets import (
     mis_equipos,
     mis_tickets,
     pedir_ayuda,
+    reasignar_ticket_vista,
+    rechazar_ticket_vista,
+    retirar_ticket_vista,
 )
 from .views_inventario import (
     agregar_imagen_dispositivo,
@@ -179,4 +184,7 @@ __all__ = [
     "mis_equipos",
     "mis_tickets",
     "pedir_ayuda",
+    "reasignar_ticket_vista",
+    "rechazar_ticket_vista",
+    "retirar_ticket_vista",
 ]

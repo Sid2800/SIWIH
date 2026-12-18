@@ -1,9 +1,19 @@
 """Reglas de los tickets de mantenimiento y soporte.
 
-El ruteo (a que area va un encargo segun el equipo), la numeracion, los
-equipos que una persona tiene a cargo, el alta del ticket, la cola de quien
-atiende y el paso que convierte un encargo en trabajo: aceptarlo, que abre la
-orden o la engancha a una ya abierta de la misma salida.
+Aqui vive todo lo que decide que pasa con un encargo: el ruteo (a que area va
+segun el equipo), la numeracion, los equipos que una persona tiene a cargo, el
+alta, la bitacora, la cola de quien atiende y las transiciones.
+
+Las transiciones son el grueso: aceptar -que abre la orden de trabajo o la
+engancha a una ya abierta de la misma salida-, reasignar cuando la persona
+elegida no esta de turno, rechazar lo que no corresponde, retirar lo que quien
+pidio ya no necesita, y poner los encargos de acuerdo con su orden cuando esa
+orden se cierra o se anula.
+
+Todas siguen el mismo patron: releer la fila con `select_for_update()` como
+primer paso dentro de la transaccion y abandonar si el encargo ya no esta
+donde se creia. La copia que trae quien llama puede estar vieja, y dos POST
+simultaneos pasarian los dos la comprobacion de estado.
 """
 
 import datetime
@@ -27,6 +37,7 @@ from equipos.models import (
     TipoMovimientoTicket,
 )
 from equipos.permisos import areas_visibles, puede_actuar_sobre_ticket
+from equipos.services.area_service import unidad_de
 
 # Cuanto puede separar a dos encargos para seguir siendo la misma salida. El
 # diseno lo fija en una hora: mas alla, el tecnico ya bajo, firmo y volvio.
@@ -548,3 +559,244 @@ def enlazar_equipo_al_ticket(ticket_id, dispositivo, usuario):
     ticket.save()
 
     return ticket
+
+
+def _pedido_y_bloqueado(pk):
+    """Relee el encargo con la fila bloqueada y exige que siga PEDIDO.
+
+    El mismo patron de `aceptar_ticket` y por el mismo motivo: la copia que
+    trae quien llama pudo leerse cuando el encargo todavia esperaba, y dos
+    peticiones simultaneas -doble clic, red lenta, el tecnico y su companero a
+    la vez- pasarian las dos la comprobacion de estado. El candado hace que la
+    segunda espere y encuentre el estado ya cambiado.
+    """
+    actual = (
+        TicketMantenimiento.objects.select_for_update()
+        .select_related("area_destino", "asignado_a")
+        .get(pk=pk)
+    )
+
+    if actual.estado != EstadoTicket.PEDIDO:
+        raise ValueError(
+            f"El encargo {actual.numero_ticket} ya no está pedido: "
+            f"está {actual.get_estado_display().lower()}."
+        )
+
+    return actual
+
+
+def _nombre_de(usuario):
+    """Como se escribe a una persona en la bitacora.
+
+    Va el nombre y no el id porque la bitacora se lee: la linea tiene que
+    seguir diciendo lo mismo dentro de cinco anios. Se agrega el usuario entre
+    parentesis para distinguir a dos personas que se llaman igual.
+    """
+    completo = usuario.get_full_name()
+
+    if completo:
+        return f"{completo} ({usuario.username})"[:150]
+
+    return usuario.username[:150]
+
+
+def reasignar_ticket(ticket, nuevo_asignado, usuario, motivo=""):
+    """Pasa el encargo a otra persona y se lleva el area destino con ella.
+
+    Es la valvula del diseno, no un extra: en mantenimiento rotan por turno y
+    el sistema no sabe quien esta de guardia, asi que el encargo no puede
+    quedarse en manos de quien no esta. Si no existiera, la solicitud se
+    perderia justo en el caso que el modulo existe para evitar.
+
+    El area destino se mueve con la persona porque el destino sale de lo que
+    el equipo ES -su categoria- y no de lo que se averio: la fuente de poder
+    quemada de una computadora llega a soporte, y soporte tiene que poder
+    pasarsela a mantenimiento. Si el area se quedara quieta, el encargo
+    figuraria en la cola de un area que ya no lo esta atendiendo.
+
+    Solo mientras siga PEDIDO: una vez aceptado el trabajo lo lleva la orden,
+    que tiene su propio operario, y mover el encargo por detras dejaria la
+    hoja diciendo una cosa y el encargo otra.
+
+    A quien no tiene area de mantenimiento no se le pasa nada: nadie volveria
+    a ver el encargo en su cola, que es exactamente perderlo.
+    """
+    area = unidad_de(nuevo_asignado)
+
+    if area is None:
+        raise ValueError(
+            f"{_nombre_de(nuevo_asignado)} no pertenece a ningún área de "
+            "mantenimiento, así que el encargo no le llegaría a nadie."
+        )
+
+    with transaction.atomic():
+        actual = _pedido_y_bloqueado(ticket.pk)
+        anterior = actual.asignado_a
+
+        actual.asignado_a = nuevo_asignado
+        actual.area_destino = area
+        actual.save()
+
+        anotar_movimiento(
+            actual,
+            TipoMovimientoTicket.ASIGNACION,
+            _nombre_de(anterior),
+            _nombre_de(nuevo_asignado),
+            usuario,
+            motivo=motivo,
+        )
+
+    return actual
+
+
+def rechazar_ticket(ticket, usuario, motivo):
+    """Descarta el encargo, y exige decir por que.
+
+    El motivo no es un formalismo: quien pidio lo lee en su pantalla, y una
+    solicitud que desaparece sin explicacion lo devuelve al telefono, que es
+    lo que este modulo existe para quitar. Queda en el ticket y en la
+    bitacora, porque el ticket guarda el ultimo estado y la bitacora, el
+    relato.
+
+    Solo desde PEDIDO. Aceptado ya hay una hoja de trabajo abierta, y lo que
+    se deshace entonces es la orden -anularla devuelve sus encargos a la
+    cola-, no el encargo por detras.
+    """
+    motivo = (motivo or "").strip()
+
+    if not motivo:
+        raise ValueError(
+            "Diga por qué se rechaza el encargo: quien lo pidió lo va a leer."
+        )
+
+    with transaction.atomic():
+        actual = _pedido_y_bloqueado(ticket.pk)
+        estado_anterior = actual.get_estado_display()
+
+        actual.estado = EstadoTicket.RECHAZADO
+        actual.motivo_rechazo = motivo
+        actual.save()
+
+        anotar_movimiento(
+            actual,
+            TipoMovimientoTicket.ESTADO,
+            estado_anterior,
+            actual.get_estado_display(),
+            usuario,
+            motivo=motivo,
+        )
+
+    return actual
+
+
+def retirar_ticket(ticket, solicitante):
+    """Quien pidio retira su propia solicitud, mientras nadie la haya aceptado.
+
+    El caso es real y frecuente: era un cable suelto, se arreglo solo, o el
+    equipo ya se cambio. Sin esta salida el encargo ocupa un turno para
+    siempre y alguien baja a revisar un aparato que no tiene nada.
+
+    Es suya y de nadie mas: no se comprueba un permiso del modulo sino la
+    identidad del solicitante, porque retirar no es una decision tecnica. El
+    encargo en papel no tiene solicitante con usuario, asi que tampoco lo
+    retira nadie desde aqui.
+
+    Aceptado ya no se retira: hay una hoja abierta y un tecnico que fue. Si de
+    verdad no hacia falta, lo que corresponde es anular la orden.
+    """
+    if (
+        solicitante is None
+        or not solicitante.is_authenticated
+        or ticket.solicitante_id != solicitante.pk
+    ):
+        raise ValueError(
+            "Esa solicitud no es suya: solo lo retira quien lo pidió."
+        )
+
+    with transaction.atomic():
+        actual = _pedido_y_bloqueado(ticket.pk)
+        estado_anterior = actual.get_estado_display()
+
+        actual.estado = EstadoTicket.RETIRADO
+        actual.save()
+
+        anotar_movimiento(
+            actual,
+            TipoMovimientoTicket.ESTADO,
+            estado_anterior,
+            actual.get_estado_display(),
+            solicitante,
+            motivo="Lo retiró quien lo pidió.",
+        )
+
+    return actual
+
+
+def sincronizar_con_la_orden(orden, usuario=None):
+    """Pone los encargos de la hoja de acuerdo con ella; devuelve cuantos movio.
+
+    Cerrada, sus encargos quedan RESUELTO: el trabajo se hizo y se firmo, y es
+    la unica forma de que quien pidio vea que termino sin que nadie tenga que
+    acordarse de cerrarle la solicitud aparte.
+
+    Anulada, vuelven a PEDIDO: nunca se resolvieron, y dejarlos ACEPTADO los
+    esconderia de todos -de la cola, porque solo muestra lo pedido, y de quien
+    pidio, que los veria "aceptados" para siempre-. Vuelven enteros a la cola,
+    sin la hoja anulada colgando y sin la fecha de aceptacion, que es lo que
+    `turno_de` lee para decir cual fue el ultimo turno tomado del area.
+
+    Solo mueve los ACEPTADO, asi que llamarla dos veces -la pantalla puede
+    repetir el POST- no escribe una segunda linea en la bitacora. Con la orden
+    todavia abierta no toca nada y devuelve 0.
+
+    `usuario` es quien firma las lineas de la bitacora; sin el se recurre a
+    quien cerro la hoja, a su operario o a quien la abrio, porque una linea de
+    bitacora sin autor no se puede escribir. Ese respaldo es lo que permite
+    llamarla desde donde no hay peticion: hoy la anulacion de una orden no
+    tiene pantalla -solo se anula desde el admin-, y el dia que la tenga esta
+    es la funcion que hay que llamar ahi, igual que la llama el cierre.
+    """
+    if orden.estado == EstadoOrdenTrabajo.CERRADA:
+        nuevo_estado = EstadoTicket.RESUELTO
+        motivo = f"Se cerró la orden {orden.numero_orden}."
+    elif orden.estado == EstadoOrdenTrabajo.ANULADA:
+        nuevo_estado = EstadoTicket.PEDIDO
+        motivo = (
+            f"Se anuló la orden {orden.numero_orden}: el encargo vuelve a la cola."
+        )
+    else:
+        return 0
+
+    firma = usuario or orden.cerrada_por or orden.operario or orden.creado_por
+    movidos = 0
+
+    with transaction.atomic():
+        pendientes = (
+            TicketMantenimiento.objects.select_for_update()
+            .filter(orden=orden, estado=EstadoTicket.ACEPTADO)
+            .order_by("pk")
+        )
+
+        for ticket in pendientes:
+            estado_anterior = ticket.get_estado_display()
+            ticket.estado = nuevo_estado
+
+            if nuevo_estado == EstadoTicket.PEDIDO:
+                # Vuelve a la cola de verdad: sin hoja y sin la fecha que lo
+                # haria figurar como el ultimo turno que alguien tomo.
+                ticket.orden = None
+                ticket.fecha_aceptado = None
+
+            ticket.save()
+
+            anotar_movimiento(
+                ticket,
+                TipoMovimientoTicket.ESTADO,
+                estado_anterior,
+                ticket.get_estado_display(),
+                firma,
+                motivo=motivo,
+            )
+            movidos += 1
+
+    return movidos

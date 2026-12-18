@@ -12,6 +12,13 @@
 # de por medio ese permiso va ENCIMA del candado de pertenencia. El de
 # pertenencia deja pasar el objeto que no existe para que la vista responda su
 # 404, de modo que por si solo no comprueba nada, ni siquiera que haya sesion.
+#
+# Los candados de pertenencia del encargo son tres y cada uno dice una sola
+# cosa: ver (abrir el detalle: el asignado o cualquiera del area), actuar
+# (aceptar o rechazar: solo el asignado) y reasignar (el area entera, porque
+# la persona elegida puede no estar de turno). Retirar no lleva ninguno de los
+# tres: es del solicitante, y que la solicitud sea suya lo comprueba el
+# servicio.
 
 
 from urllib.parse import urlencode
@@ -24,15 +31,24 @@ from .decorators import (
     exige_atender_tickets,
     exige_pedir_ayuda,
     exige_pertenencia_al_ticket,
+    exige_poder_reasignar_el_ticket,
+    exige_poder_ver_el_ticket,
 )
-from .forms import AceptarTicketForm, PedirAyudaForm
+from .forms import AceptarTicketForm, PedirAyudaForm, ReasignarTicketForm
 from .models import EstadoTicket, TicketMantenimiento
-from .permisos import puede_actuar_sobre_ticket, puede_editar_equipos
+from .permisos import (
+    puede_actuar_sobre_ticket,
+    puede_editar_equipos,
+    puede_reasignar_ticket,
+)
 from .services.ticket_service import (
     aceptar_ticket,
     cola_de,
     crear_ticket,
     equipos_a_cargo_de,
+    reasignar_ticket,
+    rechazar_ticket,
+    retirar_ticket,
     turno_de,
 )
 from .view_helpers import registrar_errores_vista
@@ -81,9 +97,12 @@ def mis_tickets(request):
     }
 
     # La plantilla no puede indexar un diccionario con una variable: el turno
-    # viaja tambien en el ticket para poder escribirlo en su propia fila.
+    # viaja tambien en el ticket para poder escribirlo en su propia fila. Lo
+    # mismo con si se puede retirar: comparar estados en el template es como
+    # acaba pasando que el boton se muestra y la accion responde que no.
     for ticket in tickets:
         ticket.turno = turnos.get(ticket.pk)
+        ticket.puede_retirar = ticket.estado == EstadoTicket.PEDIDO
 
     return render(
         request,
@@ -182,7 +201,7 @@ def _con_permiso_de_actuar(user, tickets):
 
 
 @exige_atender_tickets
-@exige_pertenencia_al_ticket
+@exige_poder_ver_el_ticket
 @registrar_errores_vista("Error al abrir el encargo")
 def detalle_ticket(request, ticket_id):
     """El encargo visto por quien lo va a atender, con lo que hace falta para aceptarlo.
@@ -190,6 +209,13 @@ def detalle_ticket(request, ticket_id):
     El permiso de atender encargos va encima del candado de pertenencia a
     proposito: el de pertenencia deja pasar el objeto que no existe para que
     la vista responda su 404, asi que por si solo no comprueba nada.
+
+    El candado de aqui es el de ver -actuar o reasignar- y no el de actuar: el
+    companero del area tiene que poder abrir el encargo que ve en el bloque
+    "de su area", porque si no, no puede reasignarlo, que es justo lo que hay
+    que hacer cuando la persona elegida no esta de turno. Lo que cada quien
+    puede hacer una vez dentro lo dicen los dos permisos del contexto, y cada
+    accion lo vuelve a preguntar en su propia ruta.
     """
     ticket = get_object_or_404(
         TicketMantenimiento.objects.select_related(
@@ -205,6 +231,13 @@ def detalle_ticket(request, ticket_id):
     )
     formulario = AceptarTicketForm(ticket=ticket, usuario=request.user)
 
+    # Aceptar y rechazar son del asignado; reasignar es del area. Los tres
+    # solo mientras el encargo siga esperando: una vez aceptado, la hoja de
+    # trabajo es la que manda, y lo que se deshace es la orden.
+    espera = ticket.estado == EstadoTicket.PEDIDO
+    es_suyo = espera and puede_actuar_sobre_ticket(request.user, ticket)
+    puede_reasignar = espera and puede_reasignar_ticket(request.user, ticket)
+
     return render(
         request,
         "equipos/detalle_ticket_equipos.html",
@@ -213,7 +246,16 @@ def detalle_ticket(request, ticket_id):
             "formulario": formulario,
             "propuestas": formulario.propuestas,
             "movimientos": ticket.movimientos.select_related("hecho_por"),
-            "puede_aceptar": ticket.estado == EstadoTicket.PEDIDO,
+            "puede_aceptar": es_suyo,
+            "puede_rechazar": es_suyo,
+            "puede_reasignar": puede_reasignar,
+            # El desplegable de personas cuesta una consulta: no se arma para
+            # quien no va a ver el formulario.
+            "formulario_reasignar": (
+                ReasignarTicketForm(ticket=ticket, usuario=request.user)
+                if puede_reasignar
+                else None
+            ),
         },
     )
 
@@ -316,3 +358,110 @@ def _ir_a_registrar_el_equipo(request, ticket):
     )
 
     return redirect(f"{reverse('registrar_dispositivo_equipos')}?{datos}")
+
+
+@exige_atender_tickets
+@exige_poder_reasignar_el_ticket
+@registrar_errores_vista("Error al reasignar el encargo")
+def reasignar_ticket_vista(request, ticket_id):
+    """Pasa el encargo a otra persona, aunque sea de otra area.
+
+    Es la valvula del diseno: quien pide elige a una persona, pero en
+    mantenimiento rotan por turno y el sistema no sabe quien esta de guardia.
+    Por eso el candado es el del area entera y no el del asignado -si solo el
+    asignado pudiera moverlo, el encargo quedaria atascado justo cuando esa
+    persona no esta- y por eso la lista incluye a las tres areas.
+    """
+    ticket = get_object_or_404(TicketMantenimiento, pk=ticket_id)
+
+    if request.method != "POST":
+        return redirect("detalle_ticket_equipos", ticket_id=ticket.pk)
+
+    formulario = ReasignarTicketForm(
+        request.POST, ticket=ticket, usuario=request.user
+    )
+
+    if not formulario.is_valid():
+        for error in formulario.errors.values():
+            messages.error(request, error.as_text())
+
+        return redirect("detalle_ticket_equipos", ticket_id=ticket.pk)
+
+    try:
+        reasignado = reasignar_ticket(
+            ticket,
+            formulario.cleaned_data["asignado_a"],
+            request.user,
+            motivo=formulario.cleaned_data.get("motivo", ""),
+        )
+    except ValueError as error:
+        messages.error(request, str(error))
+        return redirect("detalle_ticket_equipos", ticket_id=ticket.pk)
+
+    messages.success(
+        request,
+        f"El encargo {reasignado.numero_ticket} quedó a nombre de "
+        f"{reasignado.asignado_a.get_full_name() or reasignado.asignado_a.username}, "
+        f"área de {reasignado.area_destino.nombre_unidad}.",
+    )
+
+    return redirect("detalle_ticket_equipos", ticket_id=ticket.pk)
+
+
+@exige_atender_tickets
+@exige_pertenencia_al_ticket
+@registrar_errores_vista("Error al rechazar el encargo")
+def rechazar_ticket_vista(request, ticket_id):
+    """Descarta el encargo diciendo por que.
+
+    Es del asignado y no del area: el area puede mover un encargo, pero
+    descartarlo es decidir sobre lo que a uno le encargaron. El motivo es
+    obligatorio porque quien pidio va a leerlo en su pantalla, y un encargo
+    que desaparece sin explicacion lo devuelve al telefono.
+    """
+    ticket = get_object_or_404(TicketMantenimiento, pk=ticket_id)
+
+    if request.method != "POST":
+        return redirect("detalle_ticket_equipos", ticket_id=ticket.pk)
+
+    try:
+        rechazado = rechazar_ticket(
+            ticket, request.user, request.POST.get("motivo", "")
+        )
+    except ValueError as error:
+        messages.error(request, str(error))
+        return redirect("detalle_ticket_equipos", ticket_id=ticket.pk)
+
+    messages.success(request, f"Encargo {rechazado.numero_ticket} rechazado.")
+
+    return redirect("detalle_ticket_equipos", ticket_id=ticket.pk)
+
+
+@exige_pedir_ayuda
+@registrar_errores_vista("Error al retirar la solicitud")
+def retirar_ticket_vista(request, ticket_id):
+    """Quien pidio retira su propia solicitud, mientras nadie la haya aceptado.
+
+    Esta del lado del solicitante y por eso lleva `exige_pedir_ayuda` y no el
+    permiso del modulo: es su solicitud. Que sea suya lo comprueba el
+    servicio, no la sesion. El caso es el del cable suelto -se arreglo solo, o
+    era otra cosa-, y sin esta salida el encargo ocupa un turno para siempre y
+    alguien baja a revisar un equipo que no tiene nada.
+    """
+    ticket = get_object_or_404(TicketMantenimiento, pk=ticket_id)
+
+    if request.method != "POST":
+        return redirect("mis_tickets_equipos")
+
+    try:
+        retirado = retirar_ticket(ticket, request.user)
+    except ValueError as error:
+        messages.error(request, str(error))
+        return redirect("mis_tickets_equipos")
+
+    messages.success(
+        request,
+        f"Su solicitud {retirado.numero_ticket} quedó retirada.",
+    )
+
+    return redirect("mis_tickets_equipos")

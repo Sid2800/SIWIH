@@ -1,7 +1,12 @@
 {% extends 'core/base.html' %}
 
 {# El encargo visto por quien lo atiende. Aceptar abre la orden de trabajo o
-   la engancha a una ya abierta: por eso va por POST y nunca por un enlace. #}
+   la engancha a una ya abierta: por eso va por POST y nunca por un enlace,
+   igual que rechazar y reasignar.
+
+   Las tres acciones se muestran segun lo que diga la vista y no comparando
+   permisos aqui: duplicar la regla en el template es como acaba pasando que
+   el boton se oculta pero la URL escrita a mano sigue funcionando. #}
 
 {% block title %}{{ ticket.numero_ticket }}{% endblock title %}
 
@@ -55,8 +60,22 @@
         </dd>
         <dt>Criticidad</dt>
         <dd>{{ ticket.get_criticidad_display|default:"Sin clasificar" }}</dd>
+        <dt>Asignado a</dt>
+        <dd>
+            {{ ticket.asignado_a.get_full_name|default:ticket.asignado_a.username }}
+            <small class="equipos-mantenimiento__nota">
+                {{ ticket.area_destino.nombre_unidad }}
+            </small>
+        </dd>
         <dt>Estado</dt>
-        <dd>{{ ticket.get_estado_display }}</dd>
+        <dd>
+            {{ ticket.get_estado_display }}
+            {% if ticket.motivo_rechazo %}
+                <small class="equipos-mantenimiento__nota">
+                    {{ ticket.motivo_rechazo }}
+                </small>
+            {% endif %}
+        </dd>
         {% if ticket.orden %}
             <dt>Orden de trabajo</dt>
             <dd>{{ ticket.orden.numero_orden }}</dd>
@@ -79,6 +98,45 @@
             <button type="submit" class="formularioBotones-boton">
                 <i class="bi bi-check2"></i>
                 Aceptar el encargo
+            </button>
+        </form>
+    {% endif %}
+
+    {% if puede_reasignar %}
+        <h3 class="equipos-mantenimiento__subtitulo">Pasarlo a otra persona</h3>
+        <p class="equipos-mantenimiento__nota">
+            En mantenimiento se rota por turno y el sistema no sabe quién está
+            de guardia: si la persona a la que se le pidió no está, páselo
+            usted en vez de dejar el encargo esperando. Puede ser de otra
+            área; el área que atiende se va con la persona.
+        </p>
+        <form method="post" action="{% url 'reasignar_ticket_equipos' ticket.pk %}">
+            {% csrf_token %}
+            {{ formulario_reasignar.as_p }}
+            <button type="submit" class="formularioBotones-boton">
+                <i class="bi bi-arrow-left-right"></i>
+                Pasar el encargo
+            </button>
+        </form>
+    {% endif %}
+
+    {% if puede_rechazar %}
+        <h3 class="equipos-mantenimiento__subtitulo">Rechazarlo</h3>
+        <p class="equipos-mantenimiento__nota">
+            Solo mientras nadie lo haya aceptado, y diciendo por qué: quien
+            pidió lo va a leer en su pantalla. Si ya se aceptó, lo que se anula
+            es la orden de trabajo.
+        </p>
+        <form method="post" action="{% url 'rechazar_ticket_equipos' ticket.pk %}">
+            {% csrf_token %}
+            <p>
+                <label for="motivo_rechazo">¿Por qué se rechaza?</label>
+                <input type="text" id="motivo_rechazo" name="motivo"
+                       class="formularioCampo-text" maxlength="250" required>
+            </p>
+            <button type="submit" class="formularioBotones-boton">
+                <i class="bi bi-x-lg"></i>
+                Rechazar el encargo
             </button>
         </form>
     {% endif %}

@@ -352,6 +352,12 @@ urlpatterns = [
         views.mis_tickets,
         name='mis_tickets_equipos'
     ),
+    # Retirar es del solicitante: cuelga de su zona y no de la cola.
+    path(
+        'mis-tickets/<int:ticket_id>/retirar/',
+        views.retirar_ticket_vista,
+        name='retirar_ticket_equipos'
+    ),
     path(
         'pedir-ayuda/',
         views.pedir_ayuda,
@@ -373,5 +379,15 @@ urlpatterns = [
         'tickets/<int:ticket_id>/aceptar/',
         views.aceptar_ticket_vista,
         name='aceptar_ticket_equipos'
+    ),
+    path(
+        'tickets/<int:ticket_id>/reasignar/',
+        views.reasignar_ticket_vista,
+        name='reasignar_ticket_equipos'
+    ),
+    path(
+        'tickets/<int:ticket_id>/rechazar/',
+        views.rechazar_ticket_vista,
+        name='rechazar_ticket_equipos'
     ),
 ]

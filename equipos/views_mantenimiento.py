@@ -69,6 +69,7 @@ from .services.calendario_service import (
     registrar_realizacion,
     visitas_atrasadas,
 )
+from .services.ticket_service import sincronizar_con_la_orden
 from .view_helpers import registrar_errores_vista
 
 # Cuantas ordenes se listan por pagina.
@@ -1029,7 +1030,20 @@ def cerrar_orden(request, orden_id):
     orden.fecha_cierre = timezone.now()
     orden.save(update_fields=["estado", "cerrada_por", "fecha_cierre"])
 
-    messages.success(request, f"Orden {orden.numero_orden} cerrada.")
+    # Los encargos que abrieron o se engancharon a esta hoja quedan resueltos
+    # con ella. Se sincroniza aqui, donde la orden cambia de estado de verdad,
+    # y no se repite la regla: quien pidio sigue viendo en que va su solicitud
+    # sin que nadie tenga que acordarse de cerrarla por separado.
+    resueltos = sincronizar_con_la_orden(orden, usuario=request.user)
+
+    aviso = f"Orden {orden.numero_orden} cerrada."
+
+    if resueltos == 1:
+        aviso = f"{aviso} Quedó resuelto el encargo de esta hoja."
+    elif resueltos > 1:
+        aviso = f"{aviso} Quedaron resueltos {resueltos} encargos de esta hoja."
+
+    messages.success(request, aviso)
 
     return redirect("orden_trabajo_equipos", orden_id=orden.pk)
 
