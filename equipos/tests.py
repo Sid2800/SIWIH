@@ -6118,6 +6118,82 @@ class ZonaDelSolicitanteTests(TestCase):
         self.assertEqual(orden.estado, EstadoOrdenTrabajo.CERRADA)
         self.assertEqual(ticket.estado, EstadoTicket.RESUELTO)
 
+    # ---- La carrera entre aceptar y cerrar --------------------------------
+
+    def _espiar_candados(self, accion):
+        """Devuelve, en orden, los modelos a los que se les pidio el candado.
+
+        En SQLite Django descarta FOR UPDATE sin avisar, asi que el SQL no
+        sirve de prueba: se fija la llamada, como ya hace la prueba del
+        correlativo.
+        """
+        real = QuerySet.select_for_update
+        pedidos = []
+
+        def espia(queryset, *args, **kwargs):
+            pedidos.append(queryset.model)
+            return real(queryset, *args, **kwargs)
+
+        with mock.patch.object(QuerySet, "select_for_update", espia):
+            accion()
+
+        return pedidos
+
+    def test_aceptar_no_se_fia_de_la_copia_de_la_orden_de_quien_llama(self):
+        # La carrera: la hoja se cerro despues de que la pantalla la leyo. Sin
+        # releerla bloqueada, el encargo queda ACEPTADO colgando de una hoja
+        # CERRADA, y ese estado no lo arregla ninguna pantalla: no sale en la
+        # cola, no se rechaza, no se reasigna y no se retira.
+        _, orden = self._orden_abierta_de(self.monitor_critico)
+        OrdenTrabajoMantenimiento.objects.filter(pk=orden.pk).update(
+            estado=EstadoOrdenTrabajo.CERRADA
+        )
+        # A proposito no se hace refresh_from_db: la copia que trae quien
+        # llama sigue diciendo ABIERTA, que es justo lo que pasa en la
+        # carrera.
+        ticket = self._pedir_por(self._equipo_gemelo())
+
+        with self.assertRaisesMessage(ValueError, "no está abierta"):
+            aceptar_ticket(ticket, self.tecnico_biomedico, orden=orden)
+
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.PEDIDO)
+        self.assertIsNone(ticket.orden_id)
+
+    def test_aceptar_toma_primero_el_encargo_y_despues_la_orden(self):
+        _, orden = self._orden_abierta_de(self.monitor_critico)
+        segundo = self._pedir_por(self._equipo_gemelo())
+
+        pedidos = self._espiar_candados(
+            lambda: aceptar_ticket(segundo, self.tecnico_biomedico, orden=orden)
+        )
+
+        self.assertIn(OrdenTrabajoMantenimiento, pedidos)
+        self.assertLess(
+            pedidos.index(TicketMantenimiento),
+            pedidos.index(OrdenTrabajoMantenimiento),
+        )
+
+    def test_cerrar_la_orden_toma_los_candados_en_el_mismo_orden(self):
+        # El orden importa tanto como el candado: si una funcion toma la hoja
+        # antes que el encargo y la otra al reves, se cambia un encargo
+        # perdido por un interbloqueo.
+        _, orden = self._orden_abierta_de(self.monitor_critico)
+        self._con_una_actividad(orden)
+        self.client.force_login(self.tecnico_biomedico)
+
+        pedidos = self._espiar_candados(
+            lambda: self.client.post(
+                reverse("cerrar_orden_equipos", args=[orden.pk])
+            )
+        )
+
+        self.assertIn(OrdenTrabajoMantenimiento, pedidos)
+        self.assertLess(
+            pedidos.index(TicketMantenimiento),
+            pedidos.index(OrdenTrabajoMantenimiento),
+        )
+
     def test_anular_la_orden_devuelve_sus_tickets_a_la_cola(self):
         # Nunca se resolvieron: dejarlos aceptados los esconde de todos.
         ticket, orden = self._orden_abierta_de(self.monitor_critico)

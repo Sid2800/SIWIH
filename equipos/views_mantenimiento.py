@@ -53,6 +53,7 @@ from .models import (
     EstadoVisitaPreventiva,
     OrdenTrabajoMantenimiento,
     PlanMantenimiento,
+    TicketMantenimiento,
     TipoDispositivo,
     VisitaPreventiva,
 )
@@ -1030,6 +1031,28 @@ def cerrar_orden(request, orden_id):
     # encargos todavia aceptados, que es exactamente el desacuerdo entre el
     # encargo y su orden que esta sincronizacion existe para evitar.
     with transaction.atomic():
+        # Los candados se toman en el mismo orden que en `aceptar_ticket`:
+        # primero los encargos y despues la hoja. Al reves, un tecnico que
+        # esta aceptando -que ya tiene su encargo bloqueado y espera la hoja-
+        # y este cierre -que tendria la hoja y esperaria los encargos- se
+        # quedarian esperandose: un interbloqueo en vez de un encargo perdido.
+        list(
+            TicketMantenimiento.objects.select_for_update()
+            .filter(orden=orden)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+
+        # La hoja se relee bloqueada: es lo que hace esperar a quien esta
+        # aceptando un encargo en este mismo momento. Sin el candado, el
+        # encargo que todavia no existia como ACEPTADO cuando se leyo la tabla
+        # no entra en la sincronizacion y queda colgando de una hoja cerrada.
+        orden = OrdenTrabajoMantenimiento.objects.select_for_update().get(pk=orden.pk)
+
+        if not orden.esta_abierta:
+            messages.info(request, "Esa orden ya estaba cerrada.")
+            return redirect("orden_trabajo_equipos", orden_id=orden.pk)
+
         orden.estado = EstadoOrdenTrabajo.CERRADA
         orden.cerrada_por = request.user
         orden.fecha_cierre = timezone.now()

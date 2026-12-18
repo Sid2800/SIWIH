@@ -459,7 +459,8 @@ def aceptar_ticket(ticket, usuario, criticidad=None, orden=None):
     cuanto urge; y que tenga equipo registrado, porque sin el no hay a que
     aparato referirse, y entonces la vista manda a darlo de alta y volver.
 
-    La orden que se reciba se acepta mientras este abierta y sea del mismo
+    La orden que se reciba -releida tambien con la fila bloqueada, por lo
+    mismo que el encargo- se acepta mientras este abierta y sea del mismo
     tipo de equipo, este o no entre las propuestas: el tecnico es quien sabe
     si fue la misma salida. De otro tipo se rechaza siempre, porque la lista
     de actividades de la hoja es comun a todos sus equipos y mezclar tipos
@@ -505,6 +506,24 @@ def aceptar_ticket(ticket, usuario, criticidad=None, orden=None):
         dispositivo = ticket_actual.dispositivo
 
         if orden is not None:
+            # La hoja tambien se relee bloqueada, y por el mismo motivo: la
+            # copia que trae quien llama se leyo cuando la orden todavia
+            # estaba abierta, y entre ese render y este POST alguien pudo
+            # cerrarla. Sin el candado, el encargo queda ACEPTADO colgando de
+            # una hoja CERRADA: no sale en la cola, que solo muestra PEDIDO, y
+            # no se puede rechazar, reasignar ni retirar, que exigen PEDIDO.
+            # Ese estado no lo arregla ninguna pantalla.
+            #
+            # El orden de los candados es siempre el mismo -primero el
+            # encargo, despues la hoja-, y el cierre de la orden lo respeta:
+            # dos funciones que los tomen al reves cambian el encargo perdido
+            # por un interbloqueo.
+            orden = (
+                OrdenTrabajoMantenimiento.objects.select_for_update()
+                .select_related("tipo")
+                .get(pk=orden.pk)
+            )
+
             if orden.tipo_id != dispositivo.tipo_id:
                 raise ValueError(
                     f"Esa orden es de {orden.tipo.nombre} y este equipo es "
@@ -633,6 +652,12 @@ def enlazar_equipo_al_ticket(ticket_id, dispositivo, usuario):
         return None
 
     ticket.dispositivo = dispositivo
+    # `area_destino` no se recalcula con la categoria del aparato recien dado
+    # de alta, y es a proposito: el encargo ya entro en la cola de un area y
+    # moverlo solo porque se registro el equipo lo sacaria de la vista de quien
+    # lo estaba mirando, sin que nadie quede nombrado ni la bitacora diga por
+    # que. Si el destino resulto ser otro, la via es la reasignacion, que pide
+    # la persona y deja la linea de quien a quien.
     # El nombre escrito a mano deja de tener sentido -y el modelo no admite
     # los dos- en cuanto el aparato existe en el inventario.
     ticket.equipo_descrito = ""
