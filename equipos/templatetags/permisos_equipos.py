@@ -15,6 +15,7 @@ from equipos.permisos import (
     puede_atender_tickets,
     puede_dar_baja_equipos,
     puede_editar_equipos,
+    puede_pedir_ayuda,
     puede_visualizar_equipos,
 )
 
@@ -44,3 +45,8 @@ def puede_dar_baja_equipo(user):
 @register.filter
 def puede_atender_encargos(user):
     return puede_atender_tickets(user)
+
+
+@register.filter
+def puede_pedir_ayuda_equipos(user):
+    return puede_pedir_ayuda(user)

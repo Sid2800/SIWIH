@@ -125,6 +125,23 @@
             {% endif %}
 
 
+            <!-- La zona del solicitante: cualquiera reporta un equipo a su
+                 nombre, tenga o no permiso de inventario. Sin esta entrada,
+                 el personal al que la funcion sirve solo llegaria escribiendo
+                 la URL, porque el inicio del modulo esta detras de
+                 puede_ver_equipos. -->
+            {% if request.user|puede_pedir_ayuda_equipos %}
+            <li>
+               <a href="{% url 'mis_equipos_equipos' %}" class="bn-navegacion__enlace">
+                  <i class="bi bi-tools bn-navegacion-enlace__logo"></i>
+                  <span class="bn-navegacion-enlace__texto">
+                     Mis equipos / Pedir ayuda
+                  </span>
+               </a>
+            </li>
+            {% endif %}
+
+
             {% if request.user|tiene_rol:"ADMIN:Admision" %}
             <li>
                <a href="{% url 'listar_agenda_medica' %}" class="bn-navegacion__enlace">

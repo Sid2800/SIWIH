@@ -5737,6 +5737,17 @@ class ZonaDelSolicitanteTests(TestCase):
         self.assertEqual(respuesta.status_code, 200)
         self.assertNotContains(respuesta, reverse("cola_tickets_equipos"))
 
+    def test_el_menu_global_lleva_al_solicitante_a_sus_equipos(self):
+        # El publico de esta funcion es justamente quien no tiene permiso de
+        # inventario: el inicio del modulo esta detras de ese permiso, asi que
+        # sin una entrada propia en el menu solo se llega escribiendo la URL.
+        self.assertFalse(puede_visualizar_equipos(self.auxiliar))
+        self.client.force_login(self.auxiliar)
+
+        respuesta = self.client.get(reverse("home"))
+
+        self.assertContains(respuesta, reverse("mis_equipos_equipos"))
+
     # ---- Reasignar -------------------------------------------------------
 
     def test_reasignar_a_otra_area_mueve_el_area_destino(self):
