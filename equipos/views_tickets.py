@@ -146,6 +146,11 @@ def pedir_ayuda(request):
     porque lo primero que quiere ver quien acaba de pedir es su numero de
     turno. Si la solicitud no vale se repinta con lo escrito: perder la
     descripcion de la falla es lo que devuelve a la gente al telefono.
+
+    El formulario ya frena la categoria sin area responsable; el `ValueError`
+    del servicio queda como segunda red -la misma que tiene la digitacion del
+    papel- para que quitar el area desde el admin entre el render y el submit
+    no le reviente la pantalla en la cara a quien solo queria reportar algo.
     """
     # "Mis equipos" enlaza con el equipo ya elegido: se llega desde el aparato
     # reconocido, no desde una lista en blanco. El id no concede nada, porque
@@ -158,20 +163,25 @@ def pedir_ayuda(request):
 
     if request.method == "POST" and formulario.is_valid():
         datos = formulario.cleaned_data
-        ticket = crear_ticket(
-            request.user,
-            dispositivo=datos.get("dispositivo"),
-            equipo_descrito=datos.get("equipo_descrito", ""),
-            ficha_o_inventario=datos.get("ficha_o_inventario", ""),
-            area_destino=datos.get("area_destino"),
-            asignado_a=datos["asignado_a"],
-            problema=datos["problema"],
-        )
-        messages.success(
-            request,
-            f"Su solicitud quedó pedida con el número {ticket.numero_ticket}.",
-        )
-        return redirect("mis_tickets_equipos")
+
+        try:
+            ticket = crear_ticket(
+                request.user,
+                dispositivo=datos.get("dispositivo"),
+                equipo_descrito=datos.get("equipo_descrito", ""),
+                ficha_o_inventario=datos.get("ficha_o_inventario", ""),
+                area_destino=datos.get("area_destino"),
+                asignado_a=datos["asignado_a"],
+                problema=datos["problema"],
+            )
+        except ValueError as error:
+            formulario.add_error(None, str(error))
+        else:
+            messages.success(
+                request,
+                f"Su solicitud quedó pedida con el número {ticket.numero_ticket}.",
+            )
+            return redirect("mis_tickets_equipos")
 
     return render(
         request,

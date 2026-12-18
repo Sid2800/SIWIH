@@ -2,6 +2,7 @@ from django.contrib import admin
 
 from .models import (
     ActividadEnOrdenTrabajo,
+    CorrelativoTicket,
     ActividadMantenimiento,
     CategoriaEquipo,
     AsignacionDispositivo,
@@ -11,12 +12,14 @@ from .models import (
     GarantiaDispositivo,
     MarcaDispositivo,
     ModeloDispositivo,
+    MovimientoTicket,
     EquipoEnOrdenTrabajo,
     OrdenTrabajoBajaDispositivo,
     OrdenTrabajoMantenimiento,
     PlanMantenimiento,
     Procedencia,
     TecnologiaEquipo,
+    TicketMantenimiento,
     TipoDispositivo,
     UbicacionFisica,
     VisitaPreventiva,
@@ -27,8 +30,11 @@ from .models import (
 # tipos, marcas, modelos y procedencias tambien tienen pantallas operativas.
 @admin.register(CategoriaEquipo)
 class CategoriaEquipoAdmin(admin.ModelAdmin):
-    list_display = ("nombre", "descripcion", "activo")
-    list_filter = ("activo",)
+    list_display = ("nombre", "descripcion", "area_responsable", "activo")
+    # El area es lo primero que hay que poder mirar: al primer despliegue casi
+    # ninguna categoria la tiene, y sin verlo en la lista el hospital no sabe
+    # cuales le faltan por corregir.
+    list_filter = ("area_responsable", "activo")
     search_fields = ("nombre",)
 
 
@@ -368,3 +374,81 @@ class OrdenTrabajoMantenimientoAdmin(admin.ModelAdmin):
     @admin.display(description="Orden")
     def numero_orden(self, orden):
         return orden.numero_orden
+
+
+# Los encargos y su bitacora. El modulo tiene sus propias pantallas para
+# pedirlos y atenderlos; el admin es donde se consultan uno por uno cuando hay
+# que reconstruir lo que paso, que es algo que el reporte del periodo -que
+# cuenta- no responde.
+@admin.register(TicketMantenimiento)
+class TicketMantenimientoAdmin(admin.ModelAdmin):
+    list_display = (
+        "numero_ticket",
+        "fecha_solicitud",
+        "dispositivo",
+        "area_destino",
+        "asignado_a",
+        "criticidad",
+        "estado",
+    )
+    list_filter = ("estado", "criticidad", "origen", "area_destino")
+    search_fields = (
+        "correlativo",
+        "solicitado_por",
+        "equipo_descrito",
+        "ficha_o_inventario",
+    )
+    date_hierarchy = "fecha_solicitud"
+    autocomplete_fields = ("dispositivo",)
+    readonly_fields = ("anio", "correlativo", "fecha_creado", "fecha_aceptado")
+
+    @admin.display(description="Encargo")
+    def numero_ticket(self, ticket):
+        return ticket.numero_ticket
+
+    # Un encargo no se borra nunca: es lo que permite contar cuantos hubo en
+    # el periodo, y borrar uno deja un hueco en la serie del anio que nadie
+    # puede explicar despues.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(MovimientoTicket)
+class MovimientoTicketAdmin(admin.ModelAdmin):
+    list_display = (
+        "ticket",
+        "fecha",
+        "tipo",
+        "valor_anterior",
+        "valor_nuevo",
+        "hecho_por",
+    )
+    list_filter = ("tipo",)
+    search_fields = ("ticket__correlativo", "motivo")
+    date_hierarchy = "fecha"
+
+    # La bitacora es un registro, no un formulario: se lee. Escribir una linea
+    # a mano, corregirla o borrarla destruye lo unico que explica como llego
+    # un encargo a donde esta.
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(CorrelativoTicket)
+class CorrelativoTicketAdmin(admin.ModelAdmin):
+    list_display = ("anio", "ultimo")
+    # Se mira para saber por donde va la serie del anio. Tocarla a mano
+    # repetiria un numero ya entregado o saltaria turnos.
+    readonly_fields = ("anio", "ultimo")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

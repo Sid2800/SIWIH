@@ -4874,6 +4874,29 @@ class ZonaDelSolicitanteTests(TestCase):
         self.assertEqual(ticket.asignado_a, self.tecnico_biomedico)
         self.assertEqual(ticket.area_destino, self.u_biomedico)
 
+    def test_pedir_ayuda_dice_el_error_del_servicio_en_vez_de_reventar(self):
+        # El formulario ya frena la categoria sin area, pero basta que se la
+        # quiten desde el admin entre el render y el submit para que el
+        # servicio levante ValueError. Sin esta red, el auxiliar que solo
+        # queria reportar una computadora recibe un 500. La misma segunda red
+        # que ya tiene la digitacion del papel.
+        self.client.force_login(self.auxiliar)
+
+        with mock.patch(
+            "equipos.views_tickets.crear_ticket",
+            side_effect=ValueError("La categoría no pertenece a ningún área."),
+        ):
+            respuesta = self.client.post(
+                reverse("pedir_ayuda_equipos"),
+                self._datos(dispositivo=str(self.monitor_critico.pk)),
+            )
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertIn(
+            "no pertenece a ningún área",
+            " ".join(respuesta.context["formulario"].non_field_errors()),
+        )
+
     # ---- Mis tickets ----------------------------------------------------
 
     def test_mis_tickets_no_muestra_los_de_otros(self):
@@ -6973,3 +6996,48 @@ class ReporteTicketsTests(TestCase):
         self.client.force_login(self.bio)
         respuesta = self.client.get(reverse("cola_tickets_equipos"))
         self.assertContains(respuesta, reverse("reporte_tickets_equipos"))
+
+
+class RegistroDeLosTicketsEnElAdminTests(TestCase):
+    """Que la bitacora y la numeracion se puedan consultar sin el reporte.
+
+    Son comprobaciones estructurales: el admin es el respaldo administrativo
+    del modulo, y lo que no esta registrado ahi no existe para quien tiene que
+    reconstruir un trimestre.
+    """
+
+    def test_los_tres_modelos_del_encargo_estan_registrados(self):
+        from django.contrib import admin as django_admin
+
+        for modelo in (TicketMantenimiento, MovimientoTicket, CorrelativoTicket):
+            self.assertIn(modelo, django_admin.site._registry)
+
+    def test_el_encargo_no_se_borra_desde_el_admin(self):
+        from django.contrib import admin as django_admin
+
+        registro = django_admin.site._registry[TicketMantenimiento]
+        self.assertFalse(registro.has_delete_permission(None))
+
+    def test_la_bitacora_es_registro_y_no_formulario(self):
+        from django.contrib import admin as django_admin
+
+        registro = django_admin.site._registry[MovimientoTicket]
+        self.assertFalse(registro.has_add_permission(None))
+        self.assertFalse(registro.has_change_permission(None))
+        self.assertFalse(registro.has_delete_permission(None))
+
+    def test_el_admin_de_categorias_deja_ver_y_filtrar_el_area(self):
+        # Al primer despliegue casi todas las categorias quedan sin area: sin
+        # esto el hospital no puede ni ver cuales le faltan.
+        from django.contrib import admin as django_admin
+
+        registro = django_admin.site._registry[CategoriaEquipo]
+        self.assertIn("area_responsable", registro.list_display)
+        self.assertIn("area_responsable", registro.list_filter)
+
+    def test_las_vistas_de_encargos_estan_todas_en_all(self):
+        # reporte_tickets funcionaba por accidente: urls.py lo alcanza como
+        # atributo del modulo aunque no este en la lista publica.
+        from equipos import views
+
+        self.assertIn("reporte_tickets", views.__all__)

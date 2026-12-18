@@ -190,6 +190,7 @@ __all__ = [
     "pedir_ayuda",
     "reasignar_ticket_vista",
     "rechazar_ticket_vista",
+    "reporte_tickets",
     "retirar_ticket_vista",
     "ticket_papel",
 ]
