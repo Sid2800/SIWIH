@@ -73,6 +73,7 @@ from .services.ticket_service import (
     crear_ticket,
     crear_ticket_de_papel,
     equipos_a_cargo_de,
+    equipos_con_encargo_abierto,
     reasignar_ticket,
     rechazar_ticket,
     retirar_ticket,
@@ -101,6 +102,14 @@ def mis_equipos(request):
     """
     paginador = Paginator(equipos_a_cargo_de(request.user), EQUIPOS_POR_PAGINA)
     pagina = paginador.get_page(request.GET.get("page"))
+
+    # Se marca el equipo que ya tiene solicitud en pie para que no se pida
+    # dos veces. Se calcula aqui y no por fila: una consulta para la pagina
+    # entera en vez de una por equipo.
+    ya_pedidos = equipos_con_encargo_abierto(request.user)
+
+    for equipo in pagina.object_list:
+        equipo.ya_tiene_encargo = equipo.pk in ya_pedidos
 
     return render(
         request,

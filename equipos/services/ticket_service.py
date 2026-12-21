@@ -129,6 +129,34 @@ def anotar_movimiento(ticket, tipo, anterior, nuevo, hecho_por, motivo=""):
     )
 
 
+#: Lo que sigue en pie. Un encargo en estos estados ya esta ocupando a
+#: alguien, asi que pedir otro por el mismo equipo solo duplica trabajo.
+ESTADOS_ABIERTOS = (EstadoTicket.PEDIDO, EstadoTicket.ACEPTADO)
+
+
+def equipos_con_encargo_abierto(user):
+    """Ids de los equipos de esa persona que ya tienen una solicitud en pie.
+
+    Evita el duplicado por la via que de verdad ocurre: la impresora sigue
+    sin funcionar al dia siguiente, quien la reporto no recuerda si ya lo
+    hizo y vuelve a pedir. Dos encargos por la misma falla son dos turnos en
+    la cola y dos salidas del tecnico para una sola averia.
+
+    Se mira el equipo y no quien pidio: si un companero ya reporto el mismo
+    aparato, pedirlo de nuevo duplica igual. Resuelto, rechazado y retirado
+    no cuentan, porque entonces si hace falta volver a pedir.
+    """
+    if user is None or not user.is_authenticated:
+        return set()
+
+    return set(
+        TicketMantenimiento.objects.filter(
+            dispositivo__in=equipos_a_cargo_de(user),
+            estado__in=ESTADOS_ABIERTOS,
+        ).values_list("dispositivo_id", flat=True)
+    )
+
+
 def equipos_a_cargo_de(user):
     """Los equipos por los que responde esa persona, y solo esos.
 

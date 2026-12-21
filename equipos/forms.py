@@ -22,6 +22,7 @@ from .services.ticket_service import (
     MENSAJE_CATEGORIA_SIN_AREA,
     area_que_atiende,
     equipos_a_cargo_de,
+    equipos_con_encargo_abierto,
     ordenes_enganchables,
 )
 
@@ -2462,6 +2463,7 @@ class PedirAyudaForm(forms.Form):
     def __init__(self, *args, usuario=None, **kwargs):
         super().__init__(*args, **kwargs)
 
+        self.usuario = usuario
         self.fields["dispositivo"].queryset = equipos_a_cargo_de(usuario)
         self.fields["dispositivo"].label_from_instance = _nombre_de_equipo
 
@@ -2637,7 +2639,24 @@ class PedirAyudaForm(forms.Form):
         if self.area_sin_personal:
             self.add_error(None, self.mensaje_area_sin_personal())
 
+        # El boton de "mis equipos" ya sale bloqueado, pero eso es
+        # presentacion: a esta pantalla se llega tambien por la URL con el
+        # equipo en la direccion, y dos encargos por la misma averia son dos
+        # turnos en la cola y dos salidas del tecnico.
+        if dispositivo is not None and dispositivo.pk in self._abiertos():
+            self.add_error(
+                "dispositivo",
+                "Ese equipo ya tiene una solicitud en curso. Puede seguirla "
+                "en «Mis solicitudes»; no hace falta pedirla otra vez.",
+            )
+
         return datos
+
+    def _abiertos(self):
+        if not hasattr(self, "_cache_abiertos"):
+            self._cache_abiertos = equipos_con_encargo_abierto(self.usuario)
+
+        return self._cache_abiertos
 
     def mensaje_area_sin_personal(self):
         """Lo que se le dice a quien no puede elegir porque no hay a quien.

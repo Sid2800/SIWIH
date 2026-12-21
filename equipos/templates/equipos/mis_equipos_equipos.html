@@ -20,11 +20,13 @@
                         <i class="bi bi-pc-display"></i>
                         <h2 class="sin-margen">Mis equipos</h2>
                     </div>
-                    <a class="equipos-volver equipos-encabezado-volver"
-                       href="{% url 'mis_tickets_equipos' %}">
-                        <i class="bi bi-ticket-detailed"></i>
-                        Mis solicitudes
-                    </a>
+                    <div class="atencion-tecnica__navegacion">
+                        <a class="atencion-tecnica__boton"
+                           href="{% url 'mis_tickets_equipos' %}">
+                            <i class="bi bi-ticket-detailed"></i>
+                            Mis solicitudes
+                        </a>
+                    </div>
                 </div>
                 <div class="tituloFormulario-subrallado"></div>
             </div>
@@ -50,23 +52,40 @@
             <tbody>
                 {% for equipo in equipos %}
                     <tr>
-                        <td>{{ equipo.tipo.nombre }}</td>
-                        <td>
+                        <td data-titulo="Equipo" class="atencion-tecnica__principal">
+                            {{ equipo.tipo.nombre }}
+                        </td>
+                        <td data-titulo="Marca y modelo">
                             {{ equipo.marca.nombre }}
                             {% if equipo.modelo %}{{ equipo.modelo.nombre }}{% endif %}
                         </td>
-                        <td>{{ equipo.inventario_numero_ficha|default:"—" }}</td>
+                        <td data-titulo="Ficha o inventario">
+                            {{ equipo.inventario_numero_ficha|default:"—" }}
+                        </td>
                         <td class="atencion-tecnica__col-accion">
-                            <a class="atencion-tecnica__boton"
-                               href="{% url 'pedir_ayuda_equipos' %}?dispositivo={{ equipo.pk }}">
-                                <i class="bi bi-tools"></i>
-                                Solicitar asistencia
-                            </a>
+                            {% if equipo.ya_tiene_encargo %}
+                                {% comment %}
+                                Ya hay una solicitud en pie por este equipo.
+                                Dos encargos por la misma averia son dos
+                                turnos en la cola y dos salidas del tecnico.
+                                {% endcomment %}
+                                <span class="atencion-tecnica__boton atencion-tecnica__boton--hecho"
+                                      title="Ya hay una solicitud en curso por este equipo. Puede seguirla en Mis solicitudes.">
+                                    <i class="bi bi-check2-circle"></i>
+                                    Ya solicitado
+                                </span>
+                            {% else %}
+                                <a class="atencion-tecnica__boton"
+                                   href="{% url 'pedir_ayuda_equipos' %}?dispositivo={{ equipo.pk }}">
+                                    <i class="bi bi-tools"></i>
+                                    Solicitar asistencia
+                                </a>
+                            {% endif %}
                         </td>
                     </tr>
                 {% empty %}
                     <tr>
-                        <td colspan="4" class="equipos-mantenimiento__vacio">
+                        <td colspan="4" class="atencion-tecnica__vacio">
                             No tiene equipos registrados a su nombre. Puede
                             solicitar asistencia igualmente por un equipo que
                             todavía no esté registrado.

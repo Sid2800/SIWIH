@@ -75,6 +75,7 @@ from .services.ticket_service import (
     crear_ticket_de_papel,
     enlazar_equipo_al_ticket,
     equipos_a_cargo_de,
+    equipos_con_encargo_abierto,
     ordenes_enganchables,
     reasignar_ticket,
     rechazar_ticket,
@@ -4891,6 +4892,69 @@ class ZonaDelSolicitanteTests(TestCase):
 
         self.assertFalse(formulario.area_sin_personal)
 
+    # ---- No pedir dos veces lo mismo -----------------------------------
+
+    def test_el_equipo_con_solicitud_en_pie_sale_marcado(self):
+        """La impresora sigue sin funcionar y quien la reporto vuelve a pedir.
+
+        Dos encargos por la misma averia son dos turnos en la cola y dos
+        salidas del tecnico para una sola falla.
+        """
+        crear_ticket(
+            self.auxiliar,
+            dispositivo=self.monitor_critico,
+            asignado_a=self.tecnico_biomedico,
+            problema="No enciende.",
+        )
+
+        self.client.force_login(self.auxiliar)
+        respuesta = self.client.get(reverse("mis_equipos_equipos"))
+
+        marcados = {
+            equipo.pk
+            for equipo in respuesta.context["equipos"]
+            if equipo.ya_tiene_encargo
+        }
+        self.assertEqual(marcados, {self.monitor_critico.pk})
+        self.assertContains(respuesta, "Ya solicitado")
+
+    def test_el_formulario_rechaza_pedir_dos_veces_el_mismo_equipo(self):
+        # El boton bloqueado es presentacion: a la pantalla se llega tambien
+        # por la URL con el equipo en la direccion.
+        crear_ticket(
+            self.auxiliar,
+            dispositivo=self.monitor_critico,
+            asignado_a=self.tecnico_biomedico,
+            problema="No enciende.",
+        )
+
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            data=self._datos(dispositivo=str(self.monitor_critico.pk)),
+        )
+
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("dispositivo", formulario.errors)
+
+    def test_un_encargo_cerrado_deja_volver_a_pedir(self):
+        # Resuelto, rechazado y retirado no cuentan: entonces si hace falta
+        # volver a pedir.
+        ticket = crear_ticket(
+            self.auxiliar,
+            dispositivo=self.monitor_critico,
+            asignado_a=self.tecnico_biomedico,
+            problema="No enciende.",
+        )
+        rechazar_ticket(ticket, self.tecnico_biomedico, motivo="No es nuestra.")
+
+        self.assertEqual(equipos_con_encargo_abierto(self.auxiliar), set())
+
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            data=self._datos(dispositivo=str(self.monitor_critico.pk)),
+        )
+        self.assertTrue(formulario.is_valid(), formulario.errors)
+
     # ---- A que area pertenece alguien ---------------------------------
 
     def _personal_no_clinico(self, usuario, unidad, estado=EstadoRegistro.ACTIVO):
@@ -7297,9 +7361,12 @@ class ReporteTicketsTests(TestCase):
         self.assertEqual(self._pedir(self.admin).context["resumen"]["total"], 7)
 
     def test_la_vista_muestra_cero_en_un_periodo_vacio(self):
+        # Un periodo sin encargos se dice en cero: es una respuesta, no un
+        # error. Se comprueba el dato y no como esta maquetado, que cambia.
         respuesta = self._pedir(self.admin, desde="2030-01-01", hasta="2030-12-31")
         self.assertEqual(respuesta.status_code, 200)
-        self.assertContains(respuesta, "Total del periodo: 0")
+        self.assertContains(respuesta, "Total del periodo")
+        self.assertEqual(respuesta.context["resumen"]["total"], 0)
 
     def test_filtros_ininteligibles_se_ignoran_en_vez_de_romper(self):
         respuesta = self._pedir(
