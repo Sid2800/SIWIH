@@ -2496,6 +2496,43 @@ class PedirAyudaForm(forms.Form):
 
         self.fields["asignado_a"].label_from_instance = _nombre_de_usuario
 
+        # La advertencia de la rotacion solo tiene sentido donde se rota. En
+        # soporte tecnologico y en biomedico la persona no cambia por turno, y
+        # dejar el aviso ahi solo siembra la duda de si el encargo llegara.
+        if area is None or area.nombre_unidad != "MANTENIMIENTO":
+            self.fields["asignado_a"].help_text = ""
+
+        if not self.is_bound:
+            self._precargar(elegido)
+
+    def _precargar(self, dispositivo):
+        """Lo que el sistema ya sabe no se le vuelve a preguntar a nadie.
+
+        Dos precargas, y las dos solo al abrir la pantalla: enviado el
+        formulario manda lo enviado, o corregir un dato lo veria reaparecer.
+
+        La ficha sale del inventario porque el equipo ya esta registrado:
+        pedirle a quien reporta que vaya a leer la etiqueta pegada al aparato
+        es pedirle que copie un dato que esta a un `join` de distancia.
+
+        La persona se marca sola solo cuando el area tiene una sola. Con
+        varias no se elige por el sistema a proposito: en mantenimiento rotan
+        por turno y aqui no se sabe quien esta de guardia, asi que marcar a
+        alguien seria dirigir el encargo a quien quiza no esta.
+        """
+        if dispositivo is not None and not self.initial.get("ficha_o_inventario"):
+            self.initial["ficha_o_inventario"] = (
+                dispositivo.inventario_numero_ficha or ""
+            )
+
+        if self.initial.get("asignado_a"):
+            return
+
+        candidatos = self.fields["asignado_a"].queryset[:2]
+
+        if len(candidatos) == 1:
+            self.initial["asignado_a"] = candidatos[0].pk
+
     def _dispositivo_elegido(self):
         """El equipo que viene en los datos, si es uno de los suyos.
 

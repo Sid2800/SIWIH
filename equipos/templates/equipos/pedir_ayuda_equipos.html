@@ -1,22 +1,25 @@
 {% extends 'core/base.html' %}
 {% load static %}
 
-{# Zona del solicitante: sin menu ni enlaces del inventario. Los campos se
-   recorren en bloque porque cuales se preguntan lo decide el formulario (con
-   equipo registrado no se pregunta el area), y escribirlos uno a uno dejaria
-   la plantilla contradiciendo esa regla. #}
+{# Zona del solicitante: sin menu ni enlaces del inventario.
 
-{% block title %}Pedir ayuda{% endblock title %}
+   Los campos se escriben uno a uno y no en bloque para poder agruparlos: el
+   equipo arriba, a quien va despues y la falla al final, a lo ancho. Cuales
+   se preguntan lo sigue decidiendo el formulario -con equipo registrado no
+   hay area que preguntar, y el campo no existe-, asi que cada grupo se
+   dibuja solo si su campo esta. #}
+
+{% block title %}Solicitar asistencia{% endblock title %}
 
 {% block content %}
-<div class="contenedor2 equipos-pagina">
+<div class="contenedor2 equipos-pagina atencion-tecnica">
     <div class="equipos-listado__encabezado">
         <div class="equipos-listado__titulo">
             <div class="tituloFormulario">
                 <div class="equipos-encabezado-superior">
                     <div class="tituloFormulario-texto">
                         <i class="bi bi-tools"></i>
-                        <h2 class="sin-margen">Pedir ayuda</h2>
+                        <h2 class="sin-margen">Solicitar asistencia</h2>
                     </div>
                     <a class="equipos-volver equipos-encabezado-volver"
                        href="{% url 'mis_equipos_equipos' %}">
@@ -34,30 +37,102 @@
         nombre y, si lo tiene pegado, el número de ficha o inventario.
     </p>
 
-    <form class="equipos-orden__agregar" method="post">
+    <form class="atencion-tecnica__formulario" method="post">
         {% csrf_token %}
 
         {% if formulario.non_field_errors %}
             <p class="equipos-orden__error">{{ formulario.non_field_errors }}</p>
         {% endif %}
 
-        {% for campo in formulario %}
-            <div class="equipos-orden__campo">
-                <label for="{{ campo.id_for_label }}">{{ campo.label }}</label>
-                {{ campo }}
-                {% if campo.help_text %}
-                    <small class="equipos-mantenimiento__nota">{{ campo.help_text }}</small>
+        <fieldset class="atencion-tecnica__grupo">
+            <legend class="atencion-tecnica__grupo-titulo">El equipo</legend>
+
+            <div class="atencion-tecnica__campos">
+                {% for campo in formulario %}
+                    {% if campo.name == 'dispositivo' or campo.name == 'equipo_descrito' or campo.name == 'ficha_o_inventario' %}
+                        <div class="atencion-tecnica__campo">
+                            <label for="{{ campo.id_for_label }}">{{ campo.label }}</label>
+                            {{ campo }}
+                            {% if campo.help_text %}
+                                <small class="equipos-mantenimiento__nota">{{ campo.help_text }}</small>
+                            {% endif %}
+                            {% if campo.errors %}
+                                <p class="equipos-orden__error">{{ campo.errors }}</p>
+                            {% endif %}
+                        </div>
+                    {% endif %}
+                {% endfor %}
+            </div>
+        </fieldset>
+
+        <fieldset class="atencion-tecnica__grupo">
+            <legend class="atencion-tecnica__grupo-titulo">A quién se dirige</legend>
+
+            <div class="atencion-tecnica__campos">
+                {% if formulario.area_destino %}
+                    <div class="atencion-tecnica__campo">
+                        <label for="{{ formulario.area_destino.id_for_label }}">
+                            {{ formulario.area_destino.label }}
+                        </label>
+                        {{ formulario.area_destino }}
+                        {% if formulario.area_destino.errors %}
+                            <p class="equipos-orden__error">{{ formulario.area_destino.errors }}</p>
+                        {% endif %}
+                    </div>
+                {% elif formulario.area_destino_efectiva %}
+                    {# Con equipo registrado el area no se pregunta: sale de su
+                       categoria. Se muestra resuelta para que quien reporta
+                       sepa a donde va su solicitud. #}
+                    <div class="atencion-tecnica__campo">
+                        <label>Área que lo atiende</label>
+                        <p class="atencion-tecnica__dato-fijo">
+                            <i class="bi bi-check2-circle"></i>
+                            {{ formulario.area_destino_efectiva.nombre_unidad }}
+                        </p>
+                        <small class="equipos-mantenimiento__nota">
+                            Se asigna sola según el tipo de equipo.
+                        </small>
+                    </div>
                 {% endif %}
-                {% if campo.errors %}
-                    <p class="equipos-orden__error">{{ campo.errors }}</p>
+
+                <div class="atencion-tecnica__campo">
+                    <label for="{{ formulario.asignado_a.id_for_label }}">
+                        {{ formulario.asignado_a.label }}
+                    </label>
+                    {{ formulario.asignado_a }}
+                    {% if formulario.asignado_a.help_text %}
+                        <small class="equipos-mantenimiento__nota">
+                            {{ formulario.asignado_a.help_text }}
+                        </small>
+                    {% endif %}
+                    {% if formulario.asignado_a.errors %}
+                        <p class="equipos-orden__error">{{ formulario.asignado_a.errors }}</p>
+                    {% endif %}
+                </div>
+            </div>
+        </fieldset>
+
+        <fieldset class="atencion-tecnica__grupo">
+            <legend class="atencion-tecnica__grupo-titulo">Qué está pasando</legend>
+
+            <div class="atencion-tecnica__campo atencion-tecnica__campo--ancho">
+                <label for="{{ formulario.problema.id_for_label }}">
+                    {{ formulario.problema.label }}
+                </label>
+                {{ formulario.problema }}
+                {% if formulario.problema.errors %}
+                    <p class="equipos-orden__error">{{ formulario.problema.errors }}</p>
                 {% endif %}
             </div>
-        {% endfor %}
+        </fieldset>
 
-        <button type="submit" class="formularioBotones-boton">
-            <i class="bi bi-send"></i>
-            Pedir ayuda
-        </button>
+        <div class="atencion-tecnica__acciones">
+            <button type="submit"
+                    class="atencion-tecnica__boton atencion-tecnica__boton--principal">
+                <i class="bi bi-send"></i>
+                Solicitar asistencia
+            </button>
+        </div>
     </form>
 </div>
 {% endblock content %}
