@@ -3,12 +3,15 @@
 
 {# Zona del solicitante. Sin menu ni enlaces del inventario: quien entra aqui
    no tiene permiso para abrirlo, y un boton que lleva a acceso_denegado es
-   peor que no tenerlo. Solo se navega entre las tres pantallas de la zona. #}
+   peor que no tenerlo. Solo se navega entre las tres pantallas de la zona.
+
+   Las clases propias llevan el prefijo "atencion-tecnica": los estilos de
+   esta zona no deben alcanzar a ninguna otra pantalla del sistema. #}
 
 {% block title %}Mis equipos{% endblock title %}
 
 {% block content %}
-<div class="contenedor2 equipos-pagina">
+<div class="contenedor2 equipos-pagina atencion-tecnica">
     <div class="equipos-listado__encabezado">
         <div class="equipos-listado__titulo">
             <div class="tituloFormulario">
@@ -29,52 +32,95 @@
     </div>
 
     <p class="equipos-mantenimiento__nota">
-        Los equipos que están bajo su responsabilidad. Si alguno falla, pida
-        ayuda desde aquí y recibirá un número de solicitud para darle
-        seguimiento.
+        Los equipos que están bajo su responsabilidad. Si alguno falla,
+        solicite asistencia desde aquí y recibirá un número de solicitud para
+        darle seguimiento.
     </p>
 
-    <table class="equipos-listado__tabla">
-        <thead>
-            <tr>
-                <th>Equipo</th>
-                <th>Marca y modelo</th>
-                <th>Ficha o inventario</th>
-                <th>Ayuda</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for equipo in equipos %}
+    <div class="atencion-tecnica__tabla-contenedor">
+        <table class="equipos-listado__tabla atencion-tecnica__tabla">
+            <thead>
                 <tr>
-                    <td>{{ equipo.tipo.nombre }}</td>
-                    <td>
-                        {{ equipo.marca.nombre }}
-                        {% if equipo.modelo %}{{ equipo.modelo.nombre }}{% endif %}
-                    </td>
-                    <td>{{ equipo.inventario_numero_ficha|default:"—" }}</td>
-                    <td>
-                        <a class="equipos-mantenimiento__accion"
-                           href="{% url 'pedir_ayuda_equipos' %}?dispositivo={{ equipo.pk }}">
-                            <i class="bi bi-tools"></i>
-                            Pedir ayuda
-                        </a>
-                    </td>
+                    <th>Equipo</th>
+                    <th>Marca y modelo</th>
+                    <th>Ficha o inventario</th>
+                    <th class="atencion-tecnica__col-accion">Asistencia</th>
                 </tr>
-            {% empty %}
-                <tr>
-                    <td colspan="4" class="equipos-mantenimiento__vacio">
-                        No tiene equipos registrados a su nombre. Puede pedir
-                        ayuda igualmente por un equipo que todavía no esté
-                        registrado.
-                    </td>
-                </tr>
-            {% endfor %}
-        </tbody>
-    </table>
+            </thead>
+            <tbody>
+                {% for equipo in equipos %}
+                    <tr>
+                        <td>{{ equipo.tipo.nombre }}</td>
+                        <td>
+                            {{ equipo.marca.nombre }}
+                            {% if equipo.modelo %}{{ equipo.modelo.nombre }}{% endif %}
+                        </td>
+                        <td>{{ equipo.inventario_numero_ficha|default:"—" }}</td>
+                        <td class="atencion-tecnica__col-accion">
+                            <a class="atencion-tecnica__boton"
+                               href="{% url 'pedir_ayuda_equipos' %}?dispositivo={{ equipo.pk }}">
+                                <i class="bi bi-tools"></i>
+                                Solicitar asistencia
+                            </a>
+                        </td>
+                    </tr>
+                {% empty %}
+                    <tr>
+                        <td colspan="4" class="equipos-mantenimiento__vacio">
+                            No tiene equipos registrados a su nombre. Puede
+                            solicitar asistencia igualmente por un equipo que
+                            todavía no esté registrado.
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
 
-    <a class="formularioBotones-boton" href="{% url 'pedir_ayuda_equipos' %}">
-        <i class="bi bi-plus-lg"></i>
-        Pedir ayuda
-    </a>
+    {# La paginacion se dibuja igual que en el resto del sistema. #}
+    <footer class="equipos-listado__pie">
+        {% if total_equipos %}
+            <span>
+                Mostrando {{ page_obj.start_index }} - {{ page_obj.end_index }}
+                de {{ total_equipos }} equipos
+            </span>
+        {% else %}
+            <span>Mostrando 0 equipos</span>
+        {% endif %}
+
+        {% if page_obj.has_other_pages %}
+            <div class="equipos-listado__paginacion">
+                {% if page_obj.has_previous %}
+                    <a href="?page={{ page_obj.previous_page_number }}">
+                        <i class="bi bi-chevron-left"></i>
+                    </a>
+                {% endif %}
+
+                {% for pagina in rango_paginas %}
+                    {% if pagina == page_obj.paginator.ELLIPSIS %}
+                        <span>{{ pagina }}</span>
+                    {% elif pagina == page_obj.number %}
+                        <span class="equipos-listado__pagina-activa">{{ pagina }}</span>
+                    {% else %}
+                        <a href="?page={{ pagina }}">{{ pagina }}</a>
+                    {% endif %}
+                {% endfor %}
+
+                {% if page_obj.has_next %}
+                    <a href="?page={{ page_obj.next_page_number }}">
+                        <i class="bi bi-chevron-right"></i>
+                    </a>
+                {% endif %}
+            </div>
+        {% endif %}
+    </footer>
+
+    <div class="atencion-tecnica__acciones">
+        <a class="atencion-tecnica__boton atencion-tecnica__boton--principal"
+           href="{% url 'pedir_ayuda_equipos' %}">
+            <i class="bi bi-plus-lg"></i>
+            Solicitar asistencia manual
+        </a>
+    </div>
 </div>
 {% endblock content %}

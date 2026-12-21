@@ -32,6 +32,7 @@ import datetime
 from urllib.parse import urlencode
 
 from django.contrib import messages
+from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -80,6 +81,10 @@ from .services.ticket_service import (
 from .view_helpers import registrar_errores_vista
 
 
+# De a diez, como las demas listas del sistema.
+EQUIPOS_POR_PAGINA = 10
+
+
 @exige_pedir_ayuda
 @registrar_errores_vista("Error al abrir los equipos a cargo")
 def mis_equipos(request):
@@ -89,11 +94,27 @@ def mis_equipos(request):
     saber como se llama la falla. No lleva enlace a la ficha del inventario
     porque quien entra aqui no tiene permiso para abrirla; de cada equipo se
     muestra lo que sirve para reconocerlo y el boton de pedir ayuda.
+
+    Se pagina de a diez como el resto del sistema. La mayoria responde por dos
+    o tres aparatos y nunca vera una segunda pagina, pero el encargado de una
+    bodega responde por decenas, y una lista de cien filas no es una lista.
     """
+    paginador = Paginator(equipos_a_cargo_de(request.user), EQUIPOS_POR_PAGINA)
+    pagina = paginador.get_page(request.GET.get("page"))
+
     return render(
         request,
         "equipos/mis_equipos_equipos.html",
-        {"equipos": equipos_a_cargo_de(request.user)},
+        {
+            "equipos": pagina.object_list,
+            "page_obj": pagina,
+            "rango_paginas": paginador.get_elided_page_range(
+                pagina.number,
+                on_each_side=1,
+                on_ends=1,
+            ),
+            "total_equipos": paginador.count,
+        },
     )
 
 
