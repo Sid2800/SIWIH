@@ -9,9 +9,11 @@ los decoradores.
 
 import datetime
 import importlib
+import io
 import json
 from unittest import mock
 
+from django.conf import settings
 from django.contrib.auth.models import AnonymousUser, User
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
@@ -7434,3 +7436,61 @@ class RegistroDeLosTicketsEnElAdminTests(TestCase):
         from equipos import views
 
         self.assertIn("reporte_tickets", views.__all__)
+
+
+class SembrarEquiposPruebaTests(TestCase):
+    """El comando de siembra escribe en la base: sus guardas importan.
+
+    No se prueba la siembra completa, que necesita el catalogo entero del
+    hospital y seria una copia del comando escrita dos veces. Se prueba lo
+    que puede hacer dano: que no corra contra una base ajena y que el
+    borrado no se lleve por delante una fila que no sembro.
+    """
+
+    def _correr(self, *argumentos):
+        from django.core.management import call_command
+
+        salida = io.StringIO()
+        call_command("sembrar_equipos_prueba", *argumentos, stdout=salida)
+        return salida.getvalue()
+
+    def test_se_niega_a_correr_contra_una_base_remota(self):
+        from django.core.management.base import CommandError
+
+        with mock.patch.dict(
+            settings.DATABASES["default"], {"HOST": "10.0.0.7"}
+        ):
+            with self.assertRaises(CommandError) as fallo:
+                self._correr()
+
+        self.assertIn("10.0.0.7", str(fallo.exception))
+
+    def test_la_guarda_se_puede_levantar_a_proposito(self):
+        """Quien insiste puede, pero tiene que decirlo."""
+        from django.core.management.base import CommandError
+
+        with mock.patch.dict(
+            settings.DATABASES["default"], {"HOST": "10.0.0.7"}
+        ):
+            # Falla, pero ya no por el host: llega hasta la falta de catalogo.
+            with self.assertRaises(CommandError) as fallo:
+                self._correr("--aunque-no-sea-local")
+
+        self.assertNotIn("10.0.0.7", str(fallo.exception))
+
+    def test_el_borrado_no_toca_lo_que_no_sembro(self):
+        """La marca es lo unico que distingue un equipo falso de uno real."""
+        usuario = User.objects.create_user("duenio_real")
+        equipo = _dispositivo_de_prueba(usuario)
+        equipo.observaciones = "Equipo del hospital"
+        equipo.save()
+
+        self._correr("--borrar")
+
+        self.assertTrue(Dispositivo.objects.filter(pk=equipo.pk).exists())
+        self.assertTrue(User.objects.filter(pk=usuario.pk).exists())
+
+    def test_el_borrado_sobre_una_base_sin_siembra_no_falla(self):
+        salida = self._correr("--borrar")
+
+        self.assertIn("0 equipos", salida)
