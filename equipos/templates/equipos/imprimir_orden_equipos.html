@@ -1,5 +1,5 @@
 {% load static %}<!DOCTYPE html>
-{# La hoja en papel, con el mismo formato que el taller venia llenando a mano.
+{% comment %} La hoja en papel, con el mismo formato que el taller venia llenando a mano.
 
    No extiende la plantilla base a proposito: lo que se imprime es la hoja y
    nada mas. Un menu lateral y una barra de navegacion en el papel gastan la
@@ -7,7 +7,7 @@
 
    Los estilos van aqui dentro por la misma razon: esta pagina se abre, se
    imprime y se cierra, y cargar la hoja de estilos del sistema entero
-   arrastraria reglas de pantalla que al imprimir estorban. #}
+   arrastraria reglas de pantalla que al imprimir estorban. {% endcomment %}
 <html lang="es">
 <head>
     <meta charset="utf-8">
@@ -144,8 +144,8 @@
                 </tr>
             {% endfor %}
 
-            {# El formato en papel reserva un numero fijo de filas. Se rellena
-               para que la tabla impresa no quede cortada a media caja. #}
+            {% comment %} El formato en papel reserva un numero fijo de filas. Se rellena
+               para que la tabla impresa no quede cortada a media caja. {% endcomment %}
             {% for _ in filas_en_blanco %}
                 <tr>
                     <td class="vacia"></td>

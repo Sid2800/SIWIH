@@ -1,12 +1,12 @@
 {% extends 'core/base.html' %}
 
-{# El encargo visto por quien lo atiende. Aceptar abre la orden de trabajo o
+{% comment %} El encargo visto por quien lo atiende. Aceptar abre la orden de trabajo o
    la engancha a una ya abierta: por eso va por POST y nunca por un enlace,
    igual que rechazar y reasignar.
 
    Las tres acciones se muestran segun lo que diga la vista y no comparando
    permisos aqui: duplicar la regla en el template es como acaba pasando que
-   el boton se oculta pero la URL escrita a mano sigue funcionando. #}
+   el boton se oculta pero la URL escrita a mano sigue funcionando. {% endcomment %}
 
 {% block title %}{{ ticket.numero_ticket }}{% endblock title %}
 

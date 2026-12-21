@@ -71,8 +71,8 @@
                     <i class="bi bi-chevron-right"></i>
                 </a>
                 {% if request.user|puede_atender_encargos %}
-                {# La cola de encargos. Sin esta entrada habria que escribir la
-                   URL, y quien atiende es justo quien no lo haria. #}
+                {% comment %} La cola de encargos. Sin esta entrada habria que escribir la
+                   URL, y quien atiende es justo quien no lo haria. {% endcomment %}
                 <a class="equipos-submenu__opcion"
                     href="{% url 'cola_tickets_equipos' %}">
                     <i class="bi bi-inboxes"></i>

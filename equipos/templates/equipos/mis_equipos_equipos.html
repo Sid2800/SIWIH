@@ -1,12 +1,12 @@
 {% extends 'core/base.html' %}
 {% load static %}
 
-{# Zona del solicitante. Sin menu ni enlaces del inventario: quien entra aqui
+{% comment %} Zona del solicitante. Sin menu ni enlaces del inventario: quien entra aqui
    no tiene permiso para abrirlo, y un boton que lleva a acceso_denegado es
    peor que no tenerlo. Solo se navega entre las tres pantallas de la zona.
 
    Las clases propias llevan el prefijo "atencion-tecnica": los estilos de
-   esta zona no deben alcanzar a ninguna otra pantalla del sistema. #}
+   esta zona no deben alcanzar a ninguna otra pantalla del sistema. {% endcomment %}
 
 {% block title %}Mis equipos{% endblock title %}
 

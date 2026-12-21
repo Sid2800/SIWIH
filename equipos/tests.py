@@ -4691,6 +4691,31 @@ class ZonaDelSolicitanteTests(TestCase):
         self._asignar(equipo, self.empleado_auxiliar)
         return equipo
 
+    def test_ningun_comentario_de_plantilla_se_imprime_en_pantalla(self):
+        """Un {# #} de varias lineas no es un comentario: es texto.
+
+        Django reconoce esa forma solo dentro de una linea. Partida en dos,
+        el lexer no la ve y la plantilla la escupe tal cual en medio de la
+        pagina, corchetes y numeral incluidos. Paso en el formulario de
+        asistencia y se vio en produccion.
+
+        Se revisan los archivos y no el HTML servido porque el comentario que
+        esta fuera de un bloque no se imprime, y manana puede entrar en uno.
+        """
+        import pathlib
+        import re
+
+        carpeta = pathlib.Path(__file__).resolve().parent / "templates"
+        patron = re.compile(r"\{#.*?#\}", re.S)
+        culpables = [
+            plantilla.name
+            for plantilla in carpeta.rglob("*.html")
+            for comentario in patron.findall(plantilla.read_text(encoding="utf-8"))
+            if "\n" in comentario
+        ]
+
+        self.assertEqual(culpables, [])
+
     # ---- Lo que no se vuelve a preguntar -------------------------------
 
     def test_la_ficha_del_equipo_registrado_viene_cargada(self):

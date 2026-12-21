@@ -42,8 +42,8 @@
         </a>
     </div>
 
-    {# Lo atrasado va primero y sin paginar: la longitud de esta lista es en
-       si misma la noticia. Verla de diez en diez la esconde. #}
+    {% comment %} Lo atrasado va primero y sin paginar: la longitud de esta lista es en
+       si misma la noticia. Verla de diez en diez la esconde. {% endcomment %}
     <section class="equipos-mantenimiento__bloque equipos-mantenimiento__bloque--alerta">
         <header class="equipos-mantenimiento__bloque-titulo">
             <h3 class="sin-margen">
@@ -184,8 +184,8 @@
         {% endif %}
     </section>
 
-    {# Un equipo con frecuencia declarada pero sin plan no aparece en ningun
-       calendario, y nadie lo echa de menos hasta que falla. Por eso se lista. #}
+    {% comment %} Un equipo con frecuencia declarada pero sin plan no aparece en ningun
+       calendario, y nadie lo echa de menos hasta que falla. Por eso se lista. {% endcomment %}
     <section class="equipos-mantenimiento__bloque">
         <header class="equipos-mantenimiento__bloque-titulo">
             <h3 class="sin-margen">

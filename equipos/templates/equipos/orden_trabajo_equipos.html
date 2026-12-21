@@ -58,9 +58,9 @@
                 </dd>
             </div>
             {% if orden.origen == 2 %}
-                {# La solicitud llego en papel: quien la pidio no usa el
+                {% comment %} La solicitud llego en papel: quien la pidio no usa el
                    sistema, y la fecha en que pidio no es la fecha en que se
-                   digito. Las dos cosas se muestran por separado. #}
+                   digito. Las dos cosas se muestran por separado. {% endcomment %}
                 <div><dt>Solicitado por</dt><dd>{{ orden.solicitado_por }}</dd></div>
                 <div>
                     <dt>Pedido el</dt>
@@ -224,9 +224,9 @@
                         {{ form_actividad.nombre.label }}
                     </label>
                     {{ form_actividad.nombre }}
-                    {# Las sugerencias salen de lo que ya se escribio antes en
+                    {% comment %} Las sugerencias salen de lo que ya se escribio antes en
                        equipos de este tipo. El catalogo nace vacio y se llena
-                       con el uso; nada viene importado de ninguna plantilla. #}
+                       con el uso; nada viene importado de ninguna plantilla. {% endcomment %}
                     <ul class="equipos-orden__sugerencias" data-sugerencias hidden></ul>
                 </div>
                 <div class="equipos-orden__campo">

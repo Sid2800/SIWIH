@@ -1,13 +1,13 @@
 {% extends 'core/base.html' %}
 {% load static %}
 
-{# Zona del solicitante: sin menu ni enlaces del inventario.
+{% comment %} Zona del solicitante: sin menu ni enlaces del inventario.
 
    Los campos se escriben uno a uno y no en bloque para poder agruparlos: el
    equipo arriba, a quien va despues y la falla al final, a lo ancho. Cuales
    se preguntan lo sigue decidiendo el formulario -con equipo registrado no
    hay area que preguntar, y el campo no existe-, asi que cada grupo se
-   dibuja solo si su campo esta. #}
+   dibuja solo si su campo esta. {% endcomment %}
 
 {% block title %}Solicitar asistencia{% endblock title %}
 
@@ -80,9 +80,9 @@
                         {% endif %}
                     </div>
                 {% elif formulario.area_destino_efectiva %}
-                    {# Con equipo registrado el area no se pregunta: sale de su
+                    {% comment %} Con equipo registrado el area no se pregunta: sale de su
                        categoria. Se muestra resuelta para que quien reporta
-                       sepa a donde va su solicitud. #}
+                       sepa a donde va su solicitud. {% endcomment %}
                     <div class="atencion-tecnica__campo">
                         <label>Área que lo atiende</label>
                         <p class="atencion-tecnica__dato-fijo">

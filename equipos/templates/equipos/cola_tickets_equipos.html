@@ -1,9 +1,9 @@
 {% extends 'core/base.html' %}
 {% load permisos_equipos %}
 
-{# La cola de quien atiende. Los sin clasificar van arriba y en su propio
+{% comment %} La cola de quien atiende. Los sin clasificar van arriba y en su propio
    bloque: no se pueden ordenar contra los demas hasta que alguien les ponga
-   criticidad, y al fondo se quedarian sin atender. #}
+   criticidad, y al fondo se quedarian sin atender. {% endcomment %}
 
 {% block title %}Encargos{% endblock title %}
 
@@ -38,8 +38,8 @@
         </div>
     </div>
 
-    {# El aviso de lo que esta a su nombre. El menu lleva el mismo numero;
-       aqui se escribe con palabras porque es la pantalla donde se actua. #}
+    {% comment %} El aviso de lo que esta a su nombre. El menu lleva el mismo numero;
+       aqui se escribe con palabras porque es la pantalla donde se actua. {% endcomment %}
     {% with pendientes=request.user|encargos_pendientes %}
         {% if pendientes %}
             <p class="atencion-tecnica__aviso">

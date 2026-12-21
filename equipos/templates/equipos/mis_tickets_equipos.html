@@ -75,9 +75,9 @@
                     <td>
                         {{ ticket.get_estado_display }}
                         {% if ticket.motivo_rechazo %}
-                            {# Quien pidio tiene que poder leer por que: una
+                            {% comment %} Quien pidio tiene que poder leer por que: una
                                solicitud que desaparece sin explicacion lo
-                               devuelve al telefono. #}
+                               devuelve al telefono. {% endcomment %}
                             <small class="equipos-mantenimiento__nota">
                                 {{ ticket.motivo_rechazo }}
                             </small>
@@ -101,8 +101,8 @@
                     </td>
                     <td>
                         {% if ticket.puede_retirar %}
-                            {# Retirar cambia el estado: por POST y nunca por
-                               un enlace. #}
+                            {% comment %} Retirar cambia el estado: por POST y nunca por
+                               un enlace. {% endcomment %}
                             <form method="post"
                                   action="{% url 'retirar_ticket_equipos' ticket.pk %}">
                                 {% csrf_token %}
