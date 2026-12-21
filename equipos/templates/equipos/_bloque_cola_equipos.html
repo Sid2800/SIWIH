@@ -1,9 +1,11 @@
 {% comment %} Un bloque de la cola. Se saca aparte porque los tres se leen igual y
    repetir la tabla tres veces haria que se arreglara solo en una. {% endcomment %}
 
-<h3 class="equipos-mantenimiento__subtitulo">{{ titulo }}</h3>
+<section class="atencion-tecnica__panel">
+<h3 class="atencion-tecnica__panel-titulo">{{ titulo }}</h3>
 
-<table class="equipos-listado__tabla">
+<div class="atencion-tecnica__tabla-contenedor">
+<table class="atencion-tecnica__tabla">
     <thead>
         <tr>
             <th>Número</th>
@@ -18,9 +20,9 @@
     <tbody>
         {% for ticket in tickets %}
             <tr>
-                <td>{{ ticket.numero_ticket }}</td>
-                <td>{{ ticket.fecha_solicitud|date:"d/m/Y" }}</td>
-                <td>
+                <td data-titulo="Número" class="atencion-tecnica__principal">{{ ticket.numero_ticket }}</td>
+                <td data-titulo="Fecha">{{ ticket.fecha_solicitud|date:"d/m/Y" }}</td>
+                <td data-titulo="Equipo">
                     {% if ticket.dispositivo %}
                         {{ ticket.dispositivo.tipo.nombre }}
                         {{ ticket.dispositivo.marca.nombre }}
@@ -31,26 +33,27 @@
                         {% endif %}
                     {% endif %}
                 </td>
-                <td>{{ ticket.get_criticidad_display|default:"Sin clasificar" }}</td>
-                <td>{{ ticket.area_destino.nombre_unidad }}</td>
-                <td>{{ ticket.asignado_a.get_full_name|default:ticket.asignado_a.username }}</td>
-                <td>
+                <td data-titulo="Criticidad">{{ ticket.get_criticidad_display|default:"Sin clasificar" }}</td>
+                <td data-titulo="Área">{{ ticket.area_destino.nombre_unidad }}</td>
+                <td data-titulo="Asignado a">{{ ticket.asignado_a.get_full_name|default:ticket.asignado_a.username }}</td>
+                <td class="atencion-tecnica__col-accion">
                     {% if ticket.puede_actuar %}
-                        <a class="formularioBotones-boton"
+                        <a class="atencion-tecnica__boton"
                            href="{% url 'detalle_ticket_equipos' ticket.pk %}">
+                            <i class="bi bi-box-arrow-in-right"></i>
                             Abrir
                         </a>
                     {% else %}
-                        <small class="equipos-mantenimiento__nota">
-                            Está a nombre de otra persona.
-                        </small>
+                        <small>Está a nombre de otra persona.</small>
                     {% endif %}
                 </td>
             </tr>
         {% empty %}
             <tr>
-                <td colspan="7" class="equipos-mantenimiento__vacio">{{ vacio }}</td>
+                <td colspan="7" class="atencion-tecnica__vacio">{{ vacio }}</td>
             </tr>
         {% endfor %}
     </tbody>
 </table>
+</div>
+</section>

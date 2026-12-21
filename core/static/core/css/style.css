@@ -10703,6 +10703,10 @@ form.equipos-catalogo__buscador {
    --at-aviso-texto: #0f766e;
 
    --at-dato-fijo: #0f766e;
+   --at-encabezado: #0f766e;
+   --at-panel: rgba(255, 255, 255, .55);
+   --at-peligro: #b91c1c;
+   --at-peligro-fondo: rgba(185, 28, 28, .10);
 }
 
 .darkmode .atencion-tecnica {
@@ -10718,6 +10722,10 @@ form.equipos-catalogo__buscador {
    --at-aviso-texto: #5eead4;
 
    --at-dato-fijo: #5eead4;
+   --at-encabezado: #5eead4;
+   --at-panel: rgba(255, 255, 255, .04);
+   --at-peligro: #f87171;
+   --at-peligro-fondo: rgba(248, 113, 113, .12);
 }
 
 /* El contador del menu. Vive fuera de .atencion-tecnica porque el menu no
@@ -10741,7 +10749,13 @@ form.equipos-catalogo__buscador {
    color: #11201f;
 }
 
-/* ----- Botones ----- */
+/* ----- Botones -----
+   Tres variantes y nada mas: el normal, el que remata la pantalla y el que
+   deshace. Antes cada pantalla traia su propio boton y el resultado era que
+   dos acciones igual de graves se veian distinto segun donde cayeran.
+
+   min-height y line-height normal: el texto largo parte en dos lineas y el
+   boton crece, en vez de desbordarse fuera de su borde. */
 
 .atencion-tecnica__boton {
    align-items: center;
@@ -10755,10 +10769,12 @@ form.equipos-catalogo__buscador {
    font-size: 1.25rem;
    gap: .5rem;
    justify-content: center;
-   padding: .45rem 1.1rem;
+   line-height: 1.25;
+   min-height: 3.4rem;
+   padding: .5rem 1.2rem;
+   text-align: center;
    text-decoration: none;
    transition: background .15s ease, color .15s ease;
-   white-space: nowrap;
 }
 
 .atencion-tecnica__boton:hover,
@@ -10769,6 +10785,7 @@ form.equipos-catalogo__buscador {
 
 .atencion-tecnica__boton--principal {
    background: var(--at-boton-fondo);
+   border-color: var(--at-boton-fondo);
    color: var(--at-boton-texto);
    font-size: 1.35rem;
    padding: .7rem 1.6rem;
@@ -10777,58 +10794,119 @@ form.equipos-catalogo__buscador {
 .atencion-tecnica__boton--principal:hover,
 .atencion-tecnica__boton--principal:focus-visible {
    background: var(--at-boton-fondo-hover);
+   border-color: var(--at-boton-fondo-hover);
    color: var(--at-boton-texto);
+}
+
+.atencion-tecnica__boton--peligro {
+   border-color: var(--at-peligro);
+   color: var(--at-peligro);
+}
+
+.atencion-tecnica__boton--peligro:hover,
+.atencion-tecnica__boton--peligro:focus-visible {
+   background: var(--at-peligro);
+   color: #fff;
+}
+
+/* El equipo que ya tiene solicitud en pie. No es un boton deshabilitado por
+   capricho: dice que ya se pidio, que es la respuesta a la pregunta que la
+   persona trae. */
+.atencion-tecnica__boton--hecho,
+.atencion-tecnica__boton--hecho:hover {
+   background: transparent;
+   border-color: var(--eq-borde-campo);
+   border-style: dashed;
+   color: var(--gris-texto);
+   cursor: default;
 }
 
 .atencion-tecnica__acciones {
    display: flex;
+   flex-wrap: wrap;
+   gap: 1rem;
    justify-content: flex-end;
    margin-top: 1.6rem;
 }
 
-/* ----- Tabla ----- */
+/* La fila de enlaces del encabezado: todos iguales, porque todos hacen lo
+   mismo (llevar a otra pantalla). */
+.atencion-tecnica__navegacion {
+   display: flex;
+   flex-wrap: wrap;
+   gap: .8rem;
+   margin-left: auto;
+}
+
+/* ----- Tabla -----
+   Una sola tabla para las seis pantallas de la zona. En telefono deja de ser
+   rejilla y cada fila se lee como una tarjeta: el encabezado de la columna lo
+   pone el atributo data-titulo de la celda, asi que la tabla sigue siendo una
+   tabla para quien usa lector de pantalla y no hace falta repetir los rotulos
+   en el HTML. */
 
 .atencion-tecnica__tabla-contenedor {
    overflow-x: auto;
    width: 100%;
 }
 
-/* table-layout: fixed para que los encabezados queden sobre su columna y no
-   se desplacen segun el largo del nombre del equipo, que es lo que descuadra
-   la lista hoy. */
 .atencion-tecnica__tabla {
    border-collapse: collapse;
-   table-layout: fixed;
+   font-size: 1.35rem;
    width: 100%;
 }
 
 .atencion-tecnica__tabla thead th {
-   border-bottom: 1px solid var(--eq-borde-campo);
-   padding: .8rem 1rem;
+   border-bottom: 2px solid var(--at-boton-borde);
+   color: var(--at-encabezado);
+   font-family: var(--fuenteTablaTitulo);
+   font-size: 1.3rem;
+   font-weight: 700;
+   letter-spacing: .03em;
+   padding: 1rem 1.2rem;
    text-align: left;
-   vertical-align: middle;
-}
-
-.atencion-tecnica__tabla tbody td {
-   border-bottom: 1px solid var(--eq-borde-campo);
-   overflow: hidden;
-   padding: .8rem 1rem;
-   text-align: left;
-   text-overflow: ellipsis;
+   text-transform: uppercase;
    vertical-align: middle;
    white-space: nowrap;
 }
 
-/* La columna de la accion se alinea a la derecha y no se encoge: el boton
-   lleva texto largo y partido en dos lineas no se lee. */
-.atencion-tecnica__tabla th.atencion-tecnica__col-accion,
-.atencion-tecnica__tabla td.atencion-tecnica__col-accion {
-   text-align: right;
-   width: 20rem;
+.atencion-tecnica__tabla tbody td {
+   border-bottom: 1px solid var(--eq-borde-campo);
+   padding: 1.1rem 1.2rem;
+   text-align: left;
+   vertical-align: middle;
 }
 
 .atencion-tecnica__tabla tbody tr:hover {
    background: var(--colorTablaHover);
+}
+
+/* El dato principal de la fila: el numero del encargo, el nombre del equipo. */
+.atencion-tecnica__tabla .atencion-tecnica__principal {
+   font-weight: 600;
+}
+
+/* Lo secundario que acompana a un dato (el area bajo la persona, el motivo
+   bajo el estado) baja de linea en vez de pegarse al lado. */
+.atencion-tecnica__tabla td small,
+.atencion-tecnica__dato small {
+   color: var(--gris-texto);
+   display: block;
+   font-size: 1.15rem;
+   margin-top: .2rem;
+}
+
+.atencion-tecnica__tabla td.atencion-tecnica__col-accion,
+.atencion-tecnica__tabla th.atencion-tecnica__col-accion {
+   text-align: right;
+   white-space: nowrap;
+}
+
+.atencion-tecnica__vacio {
+   color: var(--gris-texto);
+   font-style: italic;
+   padding: 1.6rem 1.2rem !important;
+   text-align: center !important;
 }
 
 /* ----- Formulario ----- */
@@ -10900,20 +10978,6 @@ form.equipos-catalogo__buscador {
    padding: .8rem 1.2rem;
 }
 
-@media (max-width: 768px) {
-   .atencion-tecnica__tabla th.atencion-tecnica__col-accion,
-   .atencion-tecnica__tabla td.atencion-tecnica__col-accion {
-      width: auto;
-   }
-
-   .atencion-tecnica__acciones {
-      justify-content: stretch;
-   }
-
-   .atencion-tecnica__boton--principal {
-      width: 100%;
-   }
-}
 
 /* El buscador de personas. Solo se ajusta la altura y el aire: el color del
    control y del desplegable los pone el bloque general de select2, que ya
@@ -10940,4 +11004,322 @@ form.equipos-catalogo__buscador {
    border-color: var(--eq-aviso-borde);
    color: var(--eq-aviso-texto);
    font-weight: 500;
+}
+
+/* ----- Paneles -----
+   Cada bloque de una pantalla (un formulario, un tramo de la cola, un
+   desglose del reporte) va en su propia tarjeta con titulo. Antes eran
+   titulos sueltos sobre el fondo y nada decia donde empezaba y terminaba
+   cada cosa. */
+
+.atencion-tecnica__panel {
+   background: var(--at-panel);
+   border: 1px solid var(--eq-borde-campo);
+   border-radius: 8px;
+   margin-bottom: 1.6rem;
+   padding: 1.4rem 1.6rem;
+}
+
+.atencion-tecnica__panel-titulo {
+   border-bottom: 1px solid var(--eq-borde-campo);
+   color: var(--at-encabezado);
+   font-family: var(--fuenteTablaTitulo);
+   font-size: 1.5rem;
+   font-weight: 700;
+   letter-spacing: .03em;
+   margin: 0 0 1.2rem;
+   padding-bottom: .8rem;
+   text-transform: uppercase;
+}
+
+.atencion-tecnica__panel--peligro {
+   border-color: var(--at-peligro);
+}
+
+.atencion-tecnica__panel--peligro .atencion-tecnica__panel-titulo {
+   border-bottom-color: var(--at-peligro);
+   color: var(--at-peligro);
+}
+
+/* ----- Ficha del encargo -----
+   Pares rotulo/dato en rejilla. En dl sueltas, el dt y el dd quedaban uno
+   debajo de otro sin aire y no se distinguia el rotulo del valor. */
+
+.atencion-tecnica__ficha {
+   display: grid;
+   gap: 1.2rem 2rem;
+   grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+   margin: 0;
+}
+
+.atencion-tecnica__dato {
+   display: flex;
+   flex-direction: column;
+   gap: .2rem;
+   min-width: 0;
+}
+
+.atencion-tecnica__dato dt,
+.atencion-tecnica__dato-rotulo {
+   color: var(--gris-texto);
+   font-size: 1.15rem;
+   font-weight: 600;
+   letter-spacing: .04em;
+   text-transform: uppercase;
+}
+
+.atencion-tecnica__dato dd,
+.atencion-tecnica__dato-valor {
+   font-size: 1.4rem;
+   margin: 0;
+   overflow-wrap: anywhere;
+}
+
+/* El problema ocupa el ancho entero: es texto escrito a mano y puede ser
+   largo. */
+.atencion-tecnica__dato--ancho {
+   grid-column: 1 / -1;
+}
+
+/* ----- Resumen del reporte -----
+   El total era un numero flotando junto a un titulo. Pasa a ser una cifra
+   con su rotulo, que es lo que alguien busca al abrir el reporte. */
+
+.atencion-tecnica__cifras {
+   display: grid;
+   gap: 1.2rem;
+   grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+   margin-bottom: 1.6rem;
+}
+
+.atencion-tecnica__cifra {
+   background: var(--at-panel);
+   border: 1px solid var(--eq-borde-campo);
+   border-left: 4px solid var(--at-boton-fondo);
+   border-radius: 8px;
+   padding: 1.2rem 1.4rem;
+}
+
+.atencion-tecnica__cifra-rotulo {
+   color: var(--gris-texto);
+   display: block;
+   font-size: 1.2rem;
+   font-weight: 600;
+   letter-spacing: .04em;
+   text-transform: uppercase;
+}
+
+.atencion-tecnica__cifra-valor {
+   color: var(--at-dato-fijo);
+   display: block;
+   font-size: 3.2rem;
+   font-weight: 700;
+   line-height: 1.1;
+}
+
+/* La columna de cantidades de los desgloses: alineada a la derecha, porque
+   son numeros y se comparan de un vistazo. */
+.atencion-tecnica__tabla td.atencion-tecnica__col-cantidad,
+.atencion-tecnica__tabla th.atencion-tecnica__col-cantidad {
+   font-variant-numeric: tabular-nums;
+   text-align: right;
+   width: 12rem;
+}
+
+/* ----- Filtros del reporte ----- */
+
+.atencion-tecnica__filtros {
+   align-items: end;
+   display: grid;
+   gap: 1rem 1.4rem;
+   grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+   margin-bottom: 1.6rem;
+}
+
+.atencion-tecnica__filtros label {
+   display: flex;
+   flex-direction: column;
+   font-size: 1.2rem;
+   font-weight: 600;
+   gap: .4rem;
+}
+
+.atencion-tecnica__filtros select,
+.atencion-tecnica__filtros input {
+   border: 1px solid var(--eq-borde-campo);
+   border-radius: 6px;
+   font-family: inherit;
+   font-size: 1.3rem;
+   min-height: 3.4rem;
+   padding: .4rem .8rem;
+   width: 100%;
+}
+
+/* ----- Bitacora -----
+   Una linea de tiempo y no una lista con vinetas: lo que importa es el orden
+   y quien hizo cada cosa. */
+
+.atencion-tecnica__bitacora {
+   list-style: none;
+   margin: 0;
+   padding: 0;
+}
+
+.atencion-tecnica__bitacora li {
+   border-left: 2px solid var(--eq-borde-campo);
+   padding: 0 0 1.4rem 1.6rem;
+   position: relative;
+}
+
+.atencion-tecnica__bitacora li:last-child {
+   border-left-color: transparent;
+   padding-bottom: 0;
+}
+
+.atencion-tecnica__bitacora li::before {
+   background: var(--at-boton-fondo);
+   border-radius: 50%;
+   content: "";
+   height: .9rem;
+   left: -.55rem;
+   position: absolute;
+   top: .4rem;
+   width: .9rem;
+}
+
+.atencion-tecnica__bitacora-fecha {
+   color: var(--gris-texto);
+   display: block;
+   font-size: 1.15rem;
+}
+
+.atencion-tecnica__bitacora-texto {
+   font-size: 1.3rem;
+}
+
+.atencion-tecnica__bitacora-quien {
+   color: var(--gris-texto);
+   font-size: 1.2rem;
+}
+
+/* ---------------------------------------------------------------------
+   Atencion Tecnica en pantalla angosta
+
+   La tabla deja de ser rejilla: cada fila se lee como una tarjeta y el
+   rotulo de cada dato sale del atributo data-titulo de la celda. Es la unica
+   forma de que una tabla de siete columnas se lea en un telefono sin
+   desplazamiento lateral, que en la practica significa que nadie ve las
+   ultimas columnas.
+
+   La tabla sigue siendo una tabla en el HTML, asi que no cambia para quien
+   usa lector de pantalla.
+   --------------------------------------------------------------------- */
+
+@media (max-width: 820px) {
+   .atencion-tecnica__tabla thead {
+      /* No se usa display:none: eso la saca del arbol de accesibilidad. */
+      border: 0;
+      clip: rect(0 0 0 0);
+      height: 1px;
+      margin: -1px;
+      overflow: hidden;
+      padding: 0;
+      position: absolute;
+      width: 1px;
+   }
+
+   .atencion-tecnica__tabla,
+   .atencion-tecnica__tabla tbody,
+   .atencion-tecnica__tabla tr,
+   .atencion-tecnica__tabla td {
+      display: block;
+      width: 100%;
+   }
+
+   .atencion-tecnica__tabla tr {
+      background: var(--at-panel);
+      border: 1px solid var(--eq-borde-campo);
+      border-radius: 8px;
+      margin-bottom: 1.2rem;
+      padding: .6rem 0;
+   }
+
+   .atencion-tecnica__tabla tbody td {
+      border-bottom: 1px solid var(--eq-borde-campo);
+      display: flex;
+      gap: 1.2rem;
+      justify-content: space-between;
+      padding: .8rem 1.2rem;
+      text-align: right;
+   }
+
+   .atencion-tecnica__tabla tbody tr td:last-child {
+      border-bottom: 0;
+   }
+
+   .atencion-tecnica__tabla tbody td::before {
+      color: var(--gris-texto);
+      content: attr(data-titulo);
+      font-size: 1.15rem;
+      font-weight: 600;
+      letter-spacing: .03em;
+      text-align: left;
+      text-transform: uppercase;
+      white-space: nowrap;
+   }
+
+   /* La celda sin rotulo (la de la accion) ocupa la fila entera. */
+   .atencion-tecnica__tabla tbody td:not([data-titulo]) {
+      justify-content: flex-end;
+   }
+
+   .atencion-tecnica__tabla td small,
+   .atencion-tecnica__dato small {
+      text-align: right;
+   }
+
+   .atencion-tecnica__vacio {
+      display: block;
+      text-align: center !important;
+   }
+
+   .atencion-tecnica__vacio::before {
+      content: none;
+   }
+
+   .atencion-tecnica__acciones {
+      justify-content: stretch;
+   }
+
+   .atencion-tecnica__acciones .atencion-tecnica__boton {
+      flex: 1 1 100%;
+   }
+
+   .atencion-tecnica__navegacion {
+      margin-left: 0;
+      width: 100%;
+   }
+
+   .atencion-tecnica__navegacion .atencion-tecnica__boton {
+      flex: 1 1 auto;
+   }
+
+   .atencion-tecnica__panel {
+      padding: 1.2rem 1rem;
+   }
+
+   .atencion-tecnica__cifra-valor {
+      font-size: 2.6rem;
+   }
+}
+
+/* En telefono angosto los campos del formulario dejan de compartir fila: dos
+   columnas de 12rem no son dos columnas, son dos campos ilegibles. */
+@media (max-width: 560px) {
+   .atencion-tecnica__campos,
+   .atencion-tecnica__ficha,
+   .atencion-tecnica__filtros,
+   .atencion-tecnica__cifras {
+      grid-template-columns: 1fr;
+   }
 }

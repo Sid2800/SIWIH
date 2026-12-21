@@ -17,21 +17,23 @@
                         <i class="bi bi-inboxes"></i>
                         <h2 class="sin-margen">Encargos</h2>
                     </div>
-                    <a class="equipos-volver equipos-encabezado-volver"
-                       href="{% url 'reporte_tickets_equipos' %}">
-                        <i class="bi bi-bar-chart"></i>
-                        Reporte
-                    </a>
-                    <a class="equipos-volver equipos-encabezado-volver"
-                       href="{% url 'ticket_papel_equipos' %}">
-                        <i class="bi bi-journal-plus"></i>
-                        Solicitud en papel
-                    </a>
-                    <a class="equipos-volver equipos-encabezado-volver"
-                       href="{% url 'inicio_equipos' %}">
-                        <i class="bi bi-arrow-left"></i>
-                        Equipos
-                    </a>
+                    <div class="atencion-tecnica__navegacion">
+                        <a class="atencion-tecnica__boton"
+                           href="{% url 'reporte_tickets_equipos' %}">
+                            <i class="bi bi-bar-chart"></i>
+                            Reporte
+                        </a>
+                        <a class="atencion-tecnica__boton"
+                           href="{% url 'ticket_papel_equipos' %}">
+                            <i class="bi bi-journal-plus"></i>
+                            Solicitud en papel
+                        </a>
+                        <a class="atencion-tecnica__boton"
+                           href="{% url 'inicio_equipos' %}">
+                            <i class="bi bi-arrow-left"></i>
+                            Equipos
+                        </a>
+                    </div>
                 </div>
                 <div class="tituloFormulario-subrallado"></div>
             </div>

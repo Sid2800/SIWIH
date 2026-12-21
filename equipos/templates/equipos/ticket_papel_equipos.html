@@ -1,26 +1,34 @@
 {% extends 'core/base.html' %}
 {% load static %}
 
-{% comment %} Lo digita quien recibe el papel o la llamada. Los campos se recorren en
-   bloque: lo que se pregunta lo decide el formulario. {% endcomment %}
+{% comment %}
+Lo digita quien recibe el papel o la llamada.
+
+Los campos se agrupan en tres bloques que siguen el orden en que se lee un
+papel: de quien viene, por que equipo, y que le pasa. Antes se recorrian en
+una sola fila y la fecha quedaba entre el nombre y el equipo, que es justo
+donde nadie la busca.
+{% endcomment %}
 
 {% block title %}Solicitud en papel{% endblock title %}
 
 {% block content %}
-<div class="contenedor2 equipos-pagina">
+<div class="contenedor2 equipos-pagina atencion-tecnica">
     <div class="equipos-listado__encabezado">
         <div class="equipos-listado__titulo">
             <div class="tituloFormulario">
                 <div class="equipos-encabezado-superior">
                     <div class="tituloFormulario-texto">
-                        <i class="bi bi-tools"></i>
+                        <i class="bi bi-journal-plus"></i>
                         <h2 class="sin-margen">Solicitud en papel o por teléfono</h2>
                     </div>
-                    <a class="equipos-volver equipos-encabezado-volver"
-                       href="{% url 'cola_tickets_equipos' %}">
-                        <i class="bi bi-arrow-left"></i>
-                        Cola de encargos
-                    </a>
+                    <div class="atencion-tecnica__navegacion">
+                        <a class="atencion-tecnica__boton"
+                           href="{% url 'cola_tickets_equipos' %}">
+                            <i class="bi bi-arrow-left"></i>
+                            Cola de encargos
+                        </a>
+                    </div>
                 </div>
                 <div class="tituloFormulario-subrallado"></div>
             </div>
@@ -33,30 +41,66 @@
         persona que lo va a atender.
     </p>
 
-    <form class="equipos-orden__agregar" method="post">
+    <form class="atencion-tecnica__formulario" method="post">
         {% csrf_token %}
 
         {% if formulario.non_field_errors %}
             <p class="equipos-orden__error">{{ formulario.non_field_errors }}</p>
         {% endif %}
 
-        {% for campo in formulario %}
-            <div class="equipos-orden__campo">
-                <label for="{{ campo.id_for_label }}">{{ campo.label }}</label>
-                {{ campo }}
-                {% if campo.help_text %}
-                    <small class="equipos-mantenimiento__nota">{{ campo.help_text }}</small>
-                {% endif %}
-                {% if campo.errors %}
-                    <p class="equipos-orden__error">{{ campo.errors }}</p>
+        <fieldset class="atencion-tecnica__grupo">
+            <legend class="atencion-tecnica__grupo-titulo">De quién viene</legend>
+
+            <div class="atencion-tecnica__campos">
+                {% for campo in formulario %}
+                    {% if campo.name == 'solicitado_por' or campo.name == 'fecha_solicitud' %}
+                        {% include 'equipos/partials/_campo_atencion_tecnica.html' %}
+                    {% endif %}
+                {% endfor %}
+            </div>
+        </fieldset>
+
+        <fieldset class="atencion-tecnica__grupo">
+            <legend class="atencion-tecnica__grupo-titulo">El equipo</legend>
+
+            <div class="atencion-tecnica__campos">
+                {% for campo in formulario %}
+                    {% if campo.name == 'dispositivo' or campo.name == 'equipo_descrito' or campo.name == 'ficha_o_inventario' %}
+                        {% include 'equipos/partials/_campo_atencion_tecnica.html' %}
+                    {% endif %}
+                {% endfor %}
+            </div>
+        </fieldset>
+
+        <fieldset class="atencion-tecnica__grupo">
+            <legend class="atencion-tecnica__grupo-titulo">Qué está pasando</legend>
+
+            <div class="atencion-tecnica__campos">
+                {% for campo in formulario %}
+                    {% if campo.name == 'asignado_a' %}
+                        {% include 'equipos/partials/_campo_atencion_tecnica.html' %}
+                    {% endif %}
+                {% endfor %}
+            </div>
+
+            <div class="atencion-tecnica__campo atencion-tecnica__campo--ancho">
+                <label for="{{ formulario.problema.id_for_label }}">
+                    {{ formulario.problema.label }}
+                </label>
+                {{ formulario.problema }}
+                {% if formulario.problema.errors %}
+                    <p class="equipos-orden__error">{{ formulario.problema.errors }}</p>
                 {% endif %}
             </div>
-        {% endfor %}
+        </fieldset>
 
-        <button type="submit" class="formularioBotones-boton">
-            <i class="bi bi-journal-plus"></i>
-            Registrar solicitud
-        </button>
+        <div class="atencion-tecnica__acciones">
+            <button type="submit"
+                    class="atencion-tecnica__boton atencion-tecnica__boton--principal">
+                <i class="bi bi-journal-plus"></i>
+                Registrar solicitud
+            </button>
+        </div>
     </form>
 </div>
 {% endblock content %}

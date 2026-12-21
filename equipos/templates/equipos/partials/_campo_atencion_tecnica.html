@@ -1,0 +1,15 @@
+{% comment %}
+Un campo del formulario. Se saca aparte porque las dos pantallas que piden
+datos lo dibujan igual, y repetirlo haria que se arreglara solo en una.
+{% endcomment %}
+
+<div class="atencion-tecnica__campo">
+    <label for="{{ campo.id_for_label }}">{{ campo.label }}</label>
+    {{ campo }}
+    {% if campo.help_text %}
+        <small class="equipos-mantenimiento__nota">{{ campo.help_text }}</small>
+    {% endif %}
+    {% if campo.errors %}
+        <p class="equipos-orden__error">{{ campo.errors }}</p>
+    {% endif %}
+</div>

@@ -6,7 +6,7 @@
 {% block title %}Mis solicitudes{% endblock title %}
 
 {% block content %}
-<div class="contenedor2 equipos-pagina">
+<div class="contenedor2 equipos-pagina atencion-tecnica">
     <div class="equipos-listado__encabezado">
         <div class="equipos-listado__titulo">
             <div class="tituloFormulario">
@@ -15,11 +15,13 @@
                         <i class="bi bi-ticket-detailed"></i>
                         <h2 class="sin-margen">Mis solicitudes</h2>
                     </div>
-                    <a class="equipos-volver equipos-encabezado-volver"
-                       href="{% url 'mis_equipos_equipos' %}">
-                        <i class="bi bi-arrow-left"></i>
-                        Mis equipos
-                    </a>
+                    <div class="atencion-tecnica__navegacion">
+                        <a class="atencion-tecnica__boton"
+                           href="{% url 'mis_equipos_equipos' %}">
+                            <i class="bi bi-arrow-left"></i>
+                            Mis equipos
+                        </a>
+                    </div>
                 </div>
                 <div class="tituloFormulario-subrallado"></div>
             </div>
@@ -38,7 +40,8 @@
         atiende en cuanto le toca.
     </p>
 
-    <table class="equipos-listado__tabla">
+    <div class="atencion-tecnica__tabla-contenedor">
+        <table class="atencion-tecnica__tabla">
         <thead>
             <tr>
                 <th>Número</th>
@@ -53,9 +56,9 @@
         <tbody>
             {% for ticket in tickets %}
                 <tr>
-                    <td>{{ ticket.numero_ticket }}</td>
-                    <td>{{ ticket.fecha_solicitud|date:"d/m/Y" }}</td>
-                    <td>
+                    <td data-titulo="Número" class="atencion-tecnica__principal">{{ ticket.numero_ticket }}</td>
+                    <td data-titulo="Fecha">{{ ticket.fecha_solicitud|date:"d/m/Y" }}</td>
+                    <td data-titulo="Equipo">
                         {% if ticket.dispositivo %}
                             {{ ticket.dispositivo.tipo.nombre }}
                             {{ ticket.dispositivo.marca.nombre }}
@@ -66,13 +69,13 @@
                             {% endif %}
                         {% endif %}
                     </td>
-                    <td>
+                    <td data-titulo="Se le pidió a">
                         {{ ticket.asignado_a.get_full_name|default:ticket.asignado_a.username }}
                         <small class="equipos-mantenimiento__nota">
                             {{ ticket.area_destino.nombre_unidad }}
                         </small>
                     </td>
-                    <td>
+                    <td data-titulo="Estado">
                         {{ ticket.get_estado_display }}
                         {% if ticket.motivo_rechazo %}
                             {% comment %} Quien pidio tiene que poder leer por que: una
@@ -83,7 +86,7 @@
                             </small>
                         {% endif %}
                     </td>
-                    <td>
+                    <td data-titulo="Su turno">
                         {% if ticket.turno %}
                             {% if ticket.turno.delante == 0 %}
                                 Sigue usted
@@ -99,14 +102,15 @@
                             &mdash;
                         {% endif %}
                     </td>
-                    <td>
+                    <td class="atencion-tecnica__col-accion">
                         {% if ticket.puede_retirar %}
                             {% comment %} Retirar cambia el estado: por POST y nunca por
                                un enlace. {% endcomment %}
                             <form method="post"
                                   action="{% url 'retirar_ticket_equipos' ticket.pk %}">
                                 {% csrf_token %}
-                                <button type="submit" class="formularioBotones-boton">
+                                <button type="submit"
+                                        class="atencion-tecnica__boton atencion-tecnica__boton--peligro">
                                     <i class="bi bi-x-lg"></i>
                                     Ya no lo necesito
                                 </button>
@@ -118,17 +122,13 @@
                 </tr>
             {% empty %}
                 <tr>
-                    <td colspan="7" class="equipos-mantenimiento__vacio">
+                    <td colspan="7" class="atencion-tecnica__vacio">
                         Todavía no ha pedido ayuda por ningún equipo.
                     </td>
                 </tr>
             {% endfor %}
         </tbody>
-    </table>
-
-    <a class="formularioBotones-boton" href="{% url 'pedir_ayuda_equipos' %}">
-        <i class="bi bi-plus-lg"></i>
-        Pedir ayuda
-    </a>
+        </table>
+    </div>
 </div>
 {% endblock content %}

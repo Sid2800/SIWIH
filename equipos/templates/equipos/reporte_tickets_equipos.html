@@ -7,7 +7,7 @@
 {% block title %}Reporte de encargos{% endblock title %}
 
 {% block content %}
-<div class="contenedor2 equipos-pagina">
+<div class="contenedor2 equipos-pagina atencion-tecnica">
     <div class="equipos-listado__encabezado">
         <div class="equipos-listado__titulo">
             <div class="tituloFormulario">
@@ -16,18 +16,22 @@
                         <i class="bi bi-bar-chart"></i>
                         <h2 class="sin-margen">Reporte de encargos</h2>
                     </div>
-                    <a class="equipos-volver equipos-encabezado-volver"
-                       href="{% url 'cola_tickets_equipos' %}">
-                        <i class="bi bi-arrow-left"></i>
-                        Encargos
-                    </a>
+                    <div class="atencion-tecnica__navegacion">
+                        <a class="atencion-tecnica__boton"
+                           href="{% url 'cola_tickets_equipos' %}">
+                            <i class="bi bi-arrow-left"></i>
+                            Encargos
+                        </a>
+                    </div>
                 </div>
                 <div class="tituloFormulario-subrallado"></div>
             </div>
         </div>
     </div>
 
-    <form method="get" class="equipos-filtros">
+    <section class="atencion-tecnica__panel">
+    <h3 class="atencion-tecnica__panel-titulo">Qué se cuenta</h3>
+    <form method="get" class="atencion-tecnica__filtros">
         <label>Agrupar por
             <select name="periodo">
                 {% for valor, etiqueta in periodos %}
@@ -62,28 +66,57 @@
                 {% endfor %}
             </select>
         </label>
-        <button type="submit">Ver</button>
+        <button type="submit" class="atencion-tecnica__boton atencion-tecnica__boton--principal">
+            <i class="bi bi-funnel"></i>
+            Ver
+        </button>
     </form>
+    </section>
 
-    <h3 class="equipos-mantenimiento__subtitulo">
-        Total del periodo: {{ resumen.total }}
-    </h3>
+    {% comment %}
+    El total era un numero pegado a un titulo, sin jerarquia: la cifra que
+    alguien viene a buscar al abrir el reporte quedaba al mismo peso que el
+    rotulo. Pasa a leerse como cifra.
+    {% endcomment %}
+    <div class="atencion-tecnica__cifras">
+        <div class="atencion-tecnica__cifra">
+            <span class="atencion-tecnica__cifra-rotulo">Total del periodo</span>
+            <span class="atencion-tecnica__cifra-valor">{{ resumen.total }}</span>
+        </div>
+    </div>
 
-    <table class="equipos-listado__tabla">
-        <thead>
-            <tr><th>Desde</th><th>Encargos</th></tr>
-        </thead>
-        <tbody>
-            {% for fila in filas %}
-                <tr>
-                    <td>{{ fila.periodo|date:"d/m/Y" }}</td>
-                    <td>{{ fila.total }}</td>
-                </tr>
-            {% empty %}
-                <tr><td colspan="2">Sin encargos en este periodo: 0.</td></tr>
-            {% endfor %}
-        </tbody>
-    </table>
+    <section class="atencion-tecnica__panel">
+        <h3 class="atencion-tecnica__panel-titulo">Por periodo</h3>
+
+        <div class="atencion-tecnica__tabla-contenedor">
+            <table class="atencion-tecnica__tabla">
+                <thead>
+                    <tr>
+                        <th>Desde</th>
+                        <th class="atencion-tecnica__col-cantidad">Encargos</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for fila in filas %}
+                        <tr>
+                            <td data-titulo="Desde" class="atencion-tecnica__principal">
+                                {{ fila.periodo|date:"d/m/Y" }}
+                            </td>
+                            <td data-titulo="Encargos" class="atencion-tecnica__col-cantidad">
+                                {{ fila.total }}
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="2" class="atencion-tecnica__vacio">
+                                Sin encargos en este periodo: 0.
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
 
     {% include 'equipos/_desglose_reporte_equipos.html' with titulo='Por estado' filas=resumen.por_estado %}
     {% include 'equipos/_desglose_reporte_equipos.html' with titulo='Por área' filas=resumen.por_area %}

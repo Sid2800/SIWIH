@@ -1,16 +1,39 @@
-{# Un reparto del total del reporte. Aparte porque los tres se leen igual. #}
+{% comment %}
+Un reparto del total del reporte. Aparte porque los tres se leen igual.
 
-<h3 class="equipos-mantenimiento__subtitulo">{{ titulo }}</h3>
+Lleva encabezado de columna: sin el, las dos columnas eran un nombre y un
+numero sueltos y nada decia que el numero era la cantidad de encargos.
+{% endcomment %}
 
-<table class="equipos-listado__tabla">
-    <tbody>
-        {% for fila in filas %}
-            <tr>
-                <td>{{ fila.nombre }}</td>
-                <td>{{ fila.total }}</td>
-            </tr>
-        {% empty %}
-            <tr><td colspan="2">0</td></tr>
-        {% endfor %}
-    </tbody>
-</table>
+<section class="atencion-tecnica__panel">
+    <h3 class="atencion-tecnica__panel-titulo">{{ titulo }}</h3>
+
+    <div class="atencion-tecnica__tabla-contenedor">
+        <table class="atencion-tecnica__tabla">
+            <thead>
+                <tr>
+                    <th>{{ titulo }}</th>
+                    <th class="atencion-tecnica__col-cantidad">Encargos</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for fila in filas %}
+                    <tr>
+                        <td data-titulo="{{ titulo }}" class="atencion-tecnica__principal">
+                            {{ fila.nombre }}
+                        </td>
+                        <td data-titulo="Encargos" class="atencion-tecnica__col-cantidad">
+                            {{ fila.total }}
+                        </td>
+                    </tr>
+                {% empty %}
+                    <tr>
+                        <td colspan="2" class="atencion-tecnica__vacio">
+                            Sin encargos en este periodo: 0.
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>

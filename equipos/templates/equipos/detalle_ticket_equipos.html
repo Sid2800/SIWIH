@@ -1,17 +1,24 @@
 {% extends 'core/base.html' %}
 
-{% comment %} El encargo visto por quien lo atiende. Aceptar abre la orden de trabajo o
-   la engancha a una ya abierta: por eso va por POST y nunca por un enlace,
-   igual que rechazar y reasignar.
+{% comment %}
+El encargo visto por quien lo atiende. Aceptar abre la orden de trabajo o la
+engancha a una ya abierta: por eso va por POST y nunca por un enlace, igual
+que rechazar y reasignar.
 
-   Las tres acciones se muestran segun lo que diga la vista y no comparando
-   permisos aqui: duplicar la regla en el template es como acaba pasando que
-   el boton se oculta pero la URL escrita a mano sigue funcionando. {% endcomment %}
+Las tres acciones se muestran segun lo que diga la vista y no comparando
+permisos aqui: duplicar la regla en el template es como acaba pasando que el
+boton se oculta pero la URL escrita a mano sigue funcionando.
+
+Cada accion va en su propio panel con titulo. Antes eran formularios
+encadenados sobre el fondo, sin nada que dijera donde terminaba uno y
+empezaba el siguiente, y rechazar -que no se deshace- se veia igual que
+aceptar.
+{% endcomment %}
 
 {% block title %}{{ ticket.numero_ticket }}{% endblock title %}
 
 {% block content %}
-<div class="contenedor2 equipos-pagina">
+<div class="contenedor2 equipos-pagina atencion-tecnica">
     <div class="equipos-listado__encabezado">
         <div class="equipos-listado__titulo">
             <div class="tituloFormulario">
@@ -20,140 +27,207 @@
                         <i class="bi bi-ticket-detailed"></i>
                         <h2 class="sin-margen">{{ ticket.numero_ticket }}</h2>
                     </div>
-                    <a class="equipos-volver equipos-encabezado-volver"
-                       href="{% url 'cola_tickets_equipos' %}">
-                        <i class="bi bi-arrow-left"></i>
-                        Encargos
-                    </a>
+                    <div class="atencion-tecnica__navegacion">
+                        <a class="atencion-tecnica__boton"
+                           href="{% url 'cola_tickets_equipos' %}">
+                            <i class="bi bi-arrow-left"></i>
+                            Encargos
+                        </a>
+                    </div>
                 </div>
                 <div class="tituloFormulario-subrallado"></div>
             </div>
         </div>
     </div>
 
-    <dl class="equipos-detalle__datos">
-        <dt>Equipo</dt>
-        <dd>
-            {% if ticket.dispositivo %}
-                {{ ticket.dispositivo.tipo.nombre }}
-                {{ ticket.dispositivo.marca.nombre }}
-                ({{ ticket.dispositivo.codigo }})
-            {% else %}
-                {{ ticket.equipo_descrito }}
-                {% if ticket.ficha_o_inventario %}({{ ticket.ficha_o_inventario }}){% endif %}
-                <small class="equipos-mantenimiento__nota">
-                    No está registrado en el inventario.
-                </small>
+    <section class="atencion-tecnica__panel">
+        <h3 class="atencion-tecnica__panel-titulo">El encargo</h3>
+
+        <dl class="atencion-tecnica__ficha">
+            <div class="atencion-tecnica__dato">
+                <dt>Equipo</dt>
+                <dd>
+                    {% if ticket.dispositivo %}
+                        {{ ticket.dispositivo.tipo.nombre }}
+                        {{ ticket.dispositivo.marca.nombre }}
+                        <small>{{ ticket.dispositivo.codigo }}</small>
+                    {% else %}
+                        {{ ticket.equipo_descrito }}
+                        {% if ticket.ficha_o_inventario %}({{ ticket.ficha_o_inventario }}){% endif %}
+                        <small>No está registrado en el inventario.</small>
+                    {% endif %}
+                </dd>
+            </div>
+
+            <div class="atencion-tecnica__dato">
+                <dt>Pedido el</dt>
+                <dd>{{ ticket.fecha_solicitud|date:"d/m/Y" }}</dd>
+            </div>
+
+            <div class="atencion-tecnica__dato">
+                <dt>Lo pidió</dt>
+                <dd>
+                    {% if ticket.solicitante %}
+                        {{ ticket.solicitante.get_full_name|default:ticket.solicitante.username }}
+                    {% else %}
+                        {{ ticket.solicitado_por }}
+                        <small>{{ ticket.get_origen_display }}</small>
+                    {% endif %}
+                </dd>
+            </div>
+
+            <div class="atencion-tecnica__dato">
+                <dt>Criticidad</dt>
+                <dd>{{ ticket.get_criticidad_display|default:"Sin clasificar" }}</dd>
+            </div>
+
+            <div class="atencion-tecnica__dato">
+                <dt>Asignado a</dt>
+                <dd>
+                    {{ ticket.asignado_a.get_full_name|default:ticket.asignado_a.username }}
+                    <small>{{ ticket.area_destino.nombre_unidad }}</small>
+                </dd>
+            </div>
+
+            <div class="atencion-tecnica__dato">
+                <dt>Estado</dt>
+                <dd>
+                    {{ ticket.get_estado_display }}
+                    {% if ticket.motivo_rechazo %}
+                        <small>{{ ticket.motivo_rechazo }}</small>
+                    {% endif %}
+                </dd>
+            </div>
+
+            {% if ticket.orden %}
+                <div class="atencion-tecnica__dato">
+                    <dt>Orden de trabajo</dt>
+                    <dd>{{ ticket.orden.numero_orden }}</dd>
+                </div>
             {% endif %}
-        </dd>
-        <dt>Problema</dt>
-        <dd>{{ ticket.problema }}</dd>
-        <dt>Pedido el</dt>
-        <dd>{{ ticket.fecha_solicitud|date:"d/m/Y" }}</dd>
-        <dt>Lo pidió</dt>
-        <dd>
-            {% if ticket.solicitante %}
-                {{ ticket.solicitante.get_full_name|default:ticket.solicitante.username }}
-            {% else %}
-                {{ ticket.solicitado_por }} ({{ ticket.get_origen_display }})
-            {% endif %}
-        </dd>
-        <dt>Criticidad</dt>
-        <dd>{{ ticket.get_criticidad_display|default:"Sin clasificar" }}</dd>
-        <dt>Asignado a</dt>
-        <dd>
-            {{ ticket.asignado_a.get_full_name|default:ticket.asignado_a.username }}
-            <small class="equipos-mantenimiento__nota">
-                {{ ticket.area_destino.nombre_unidad }}
-            </small>
-        </dd>
-        <dt>Estado</dt>
-        <dd>
-            {{ ticket.get_estado_display }}
-            {% if ticket.motivo_rechazo %}
-                <small class="equipos-mantenimiento__nota">
-                    {{ ticket.motivo_rechazo }}
-                </small>
-            {% endif %}
-        </dd>
-        {% if ticket.orden %}
-            <dt>Orden de trabajo</dt>
-            <dd>{{ ticket.orden.numero_orden }}</dd>
-        {% endif %}
-    </dl>
+
+            <div class="atencion-tecnica__dato atencion-tecnica__dato--ancho">
+                <dt>Problema</dt>
+                <dd>{{ ticket.problema }}</dd>
+            </div>
+        </dl>
+    </section>
 
     {% if puede_aceptar %}
-        {% if propuestas %}
-            <p class="equipos-mantenimiento__nota">
-                De la misma salida hay {{ propuestas|length }} orden(es) abierta(s):
-                {% for orden in propuestas %}{{ orden.numero_orden }}{% if not forloop.last %}, {% endif %}{% endfor %}.
-                Se proponen, no se enganchan solas: usted es quien sabe si de
-                verdad fue el mismo viaje.
-            </p>
-        {% endif %}
+        <section class="atencion-tecnica__panel">
+            <h3 class="atencion-tecnica__panel-titulo">Aceptarlo</h3>
 
-        <form method="post" action="{% url 'aceptar_ticket_equipos' ticket.pk %}">
-            {% csrf_token %}
-            {{ formulario.as_p }}
-            <button type="submit" class="formularioBotones-boton">
-                <i class="bi bi-check2"></i>
-                Aceptar el encargo
-            </button>
-        </form>
+            {% if propuestas %}
+                <p class="equipos-mantenimiento__nota">
+                    De la misma salida hay {{ propuestas|length }} orden(es) abierta(s):
+                    {% for orden in propuestas %}{{ orden.numero_orden }}{% if not forloop.last %}, {% endif %}{% endfor %}.
+                    Se proponen, no se enganchan solas: usted es quien sabe si de
+                    verdad fue el mismo viaje.
+                </p>
+            {% endif %}
+
+            <form method="post" action="{% url 'aceptar_ticket_equipos' ticket.pk %}">
+                {% csrf_token %}
+
+                <div class="atencion-tecnica__campos">
+                    {% for campo in formulario %}
+                        {% include 'equipos/partials/_campo_atencion_tecnica.html' %}
+                    {% endfor %}
+                </div>
+
+                <div class="atencion-tecnica__acciones">
+                    <button type="submit"
+                            class="atencion-tecnica__boton atencion-tecnica__boton--principal">
+                        <i class="bi bi-check2"></i>
+                        Aceptar el encargo
+                    </button>
+                </div>
+            </form>
+        </section>
     {% endif %}
 
     {% if puede_reasignar %}
-        <h3 class="equipos-mantenimiento__subtitulo">Pasarlo a otra persona</h3>
-        <p class="equipos-mantenimiento__nota">
-            En mantenimiento se rota por turno y el sistema no sabe quién está
-            de guardia: si la persona a la que se le pidió no está, páselo
-            usted en vez de dejar el encargo esperando. Puede ser de otra
-            área; el área que atiende se va con la persona.
-        </p>
-        <form method="post" action="{% url 'reasignar_ticket_equipos' ticket.pk %}">
-            {% csrf_token %}
-            {{ formulario_reasignar.as_p }}
-            <button type="submit" class="formularioBotones-boton">
-                <i class="bi bi-arrow-left-right"></i>
-                Pasar el encargo
-            </button>
-        </form>
+        <section class="atencion-tecnica__panel">
+            <h3 class="atencion-tecnica__panel-titulo">Pasarlo a otra persona</h3>
+
+            <p class="equipos-mantenimiento__nota">
+                En mantenimiento se rota por turno y el sistema no sabe quién está
+                de guardia: si la persona a la que se le pidió no está, páselo
+                usted en vez de dejar el encargo esperando. Puede ser de otra
+                área; el área que atiende se va con la persona.
+            </p>
+
+            <form method="post" action="{% url 'reasignar_ticket_equipos' ticket.pk %}">
+                {% csrf_token %}
+
+                <div class="atencion-tecnica__campos">
+                    {% for campo in formulario_reasignar %}
+                        {% include 'equipos/partials/_campo_atencion_tecnica.html' %}
+                    {% endfor %}
+                </div>
+
+                <div class="atencion-tecnica__acciones">
+                    <button type="submit" class="atencion-tecnica__boton">
+                        <i class="bi bi-arrow-left-right"></i>
+                        Pasar el encargo
+                    </button>
+                </div>
+            </form>
+        </section>
     {% endif %}
 
     {% if puede_rechazar %}
-        <h3 class="equipos-mantenimiento__subtitulo">Rechazarlo</h3>
-        <p class="equipos-mantenimiento__nota">
-            Solo mientras nadie lo haya aceptado, y diciendo por qué: quien
-            pidió lo va a leer en su pantalla. Si ya se aceptó, lo que se anula
-            es la orden de trabajo.
-        </p>
-        <form method="post" action="{% url 'rechazar_ticket_equipos' ticket.pk %}">
-            {% csrf_token %}
-            <p>
-                <label for="motivo_rechazo">¿Por qué se rechaza?</label>
-                <input type="text" id="motivo_rechazo" name="motivo"
-                       class="formularioCampo-text" maxlength="250" required>
+        <section class="atencion-tecnica__panel atencion-tecnica__panel--peligro">
+            <h3 class="atencion-tecnica__panel-titulo">Rechazarlo</h3>
+
+            <p class="equipos-mantenimiento__nota">
+                Solo mientras nadie lo haya aceptado, y diciendo por qué: quien
+                pidió lo va a leer en su pantalla. Si ya se aceptó, lo que se anula
+                es la orden de trabajo.
             </p>
-            <button type="submit" class="formularioBotones-boton">
-                <i class="bi bi-x-lg"></i>
-                Rechazar el encargo
-            </button>
-        </form>
+
+            <form method="post" action="{% url 'rechazar_ticket_equipos' ticket.pk %}">
+                {% csrf_token %}
+
+                <div class="atencion-tecnica__campo atencion-tecnica__campo--ancho">
+                    <label for="motivo_rechazo">¿Por qué se rechaza?</label>
+                    <input type="text" id="motivo_rechazo" name="motivo"
+                           class="formularioCampo-text" maxlength="250" required>
+                </div>
+
+                <div class="atencion-tecnica__acciones">
+                    <button type="submit"
+                            class="atencion-tecnica__boton atencion-tecnica__boton--peligro">
+                        <i class="bi bi-x-lg"></i>
+                        Rechazar el encargo
+                    </button>
+                </div>
+            </form>
+        </section>
     {% endif %}
 
-    <h3 class="equipos-mantenimiento__subtitulo">Bitácora</h3>
-    <ul>
-        {% for movimiento in movimientos %}
-            <li>
-                {{ movimiento.fecha|date:"d/m/Y H:i" }} &middot;
-                {{ movimiento.get_tipo_display }}:
-                {{ movimiento.valor_anterior }} &rarr; {{ movimiento.valor_nuevo }}
-                ({{ movimiento.hecho_por.get_full_name|default:movimiento.hecho_por.username }})
-                {% if movimiento.motivo %}<small class="equipos-mantenimiento__nota">{{ movimiento.motivo }}</small>{% endif %}
-            </li>
-        {% empty %}
-            <li class="equipos-mantenimiento__vacio">Todavía no hay movimientos.</li>
-        {% endfor %}
-    </ul>
+    <section class="atencion-tecnica__panel">
+        <h3 class="atencion-tecnica__panel-titulo">Bitácora</h3>
+
+        <ul class="atencion-tecnica__bitacora">
+            {% for movimiento in movimientos %}
+                <li>
+                    <span class="atencion-tecnica__bitacora-fecha">
+                        {{ movimiento.fecha|date:"d/m/Y H:i" }}
+                    </span>
+                    <span class="atencion-tecnica__bitacora-texto">
+                        {{ movimiento.get_tipo_display }}:
+                        {{ movimiento.valor_anterior }} &rarr; {{ movimiento.valor_nuevo }}
+                    </span>
+                    <span class="atencion-tecnica__bitacora-quien">
+                        {{ movimiento.hecho_por.get_full_name|default:movimiento.hecho_por.username }}
+                        {% if movimiento.motivo %}&middot; {{ movimiento.motivo }}{% endif %}
+                    </span>
+                </li>
+            {% empty %}
+                <li class="atencion-tecnica__vacio">Todavía no hay movimientos.</li>
+            {% endfor %}
+        </ul>
+    </section>
 </div>
 {% endblock content %}
