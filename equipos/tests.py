@@ -46,8 +46,8 @@ from .services.calendario_entries_service import (
 from .services.area_service import (
     AREAS_DE_MANTENIMIENTO,
     area_de,
-    areas_hermanas,
-    grupo_de,
+    areas_del_usuario,
+    prefijo_de_area,
     usuarios_en_areas,
 )
 from .templatetags.permisos_equipos import encargos_pendientes
@@ -2482,16 +2482,41 @@ class AreaDelUsuarioTests(TestCase):
     def test_usuario_de_biomedico_tiene_su_area(self):
         self.assertEqual(area_de(self.usuario_biomedico), "BIOMEDICO")
 
-    def test_biomedico_y_mantenimiento_comparten_grupo(self):
-        self.assertEqual(grupo_de("BIOMEDICO"), grupo_de("MANTENIMIENTO"))
+    def test_cada_area_va_sola(self):
+        """Las tres estan separadas: ninguna arrastra a otra.
 
-    def test_soporte_tecnologico_lleva_grupo_propio(self):
-        self.assertNotEqual(grupo_de("SOPORTE TECNOLOGICO"), grupo_de("BIOMEDICO"))
+        Antes biomedico y mantenimiento compartian cola y numeracion. Ya no:
+        cada area ve y numera solo lo suyo.
+        """
+        from usuario.models import PerfilUnidad
+
+        for nombre in ("BIOMEDICO", "MANTENIMIENTO", "SOPORTE TECNOLOGICO"):
+            with self.subTest(area=nombre):
+                cuenta = User.objects.create_user(f"solo_{nombre[:5]}", password="x")
+                unidad, _ = Unidad.objects.get_or_create(
+                    nombre_unidad=nombre,
+                    defaults={
+                        "creado_por": cuenta,
+                        "modificado_por": cuenta,
+                    },
+                )
+                PerfilUnidad.objects.create(
+                    usuario=cuenta, servicio_unidad=unidad, rol="digitador"
+                )
+                self.assertEqual(areas_del_usuario(cuenta), (nombre,))
+
+    def test_cada_area_lleva_su_propio_prefijo(self):
+        prefijos = {
+            prefijo_de_area(nombre)
+            for nombre in ("BIOMEDICO", "MANTENIMIENTO", "SOPORTE TECNOLOGICO")
+        }
+        self.assertEqual(len(prefijos), 3)
+        self.assertEqual(prefijo_de_area("BIOMEDICO"), "B")
 
     def test_usuario_sin_perfil_no_tiene_area(self):
         # Review Focus 1: no revienta y no ve todo.
         self.assertIsNone(area_de(self.usuario_sin_perfil))
-        self.assertEqual(areas_hermanas(self.usuario_sin_perfil), ())
+        self.assertEqual(areas_del_usuario(self.usuario_sin_perfil), ())
 
     def test_usuario_de_unidad_ajena_no_tiene_area(self):
         # Review Focus 1: ADMISION no es area de mantenimiento.
@@ -2764,13 +2789,21 @@ class AislamientoPorAreaTests(TestCase):
         )
         self.assertEqual(respuesta.context["responsable_elegido"], self.usuario_biomedico)
 
-    def test_mantenimiento_si_ve_lo_de_biomedico_por_ser_la_misma_rama(self):
+    def test_mantenimiento_no_ve_el_calendario_de_biomedico(self):
+        """Las tres areas estan separadas, tambien estas dos.
+
+        Compartian cola y numeracion; ya no. Pedir el calendario de alguien
+        de otra area no da error: da su propio calendario, que es lo que se
+        le puede mostrar.
+        """
         self.client.force_login(self.usuario_mantenimiento)
         respuesta = self.client.get(
             reverse("calendario_mantenimiento_equipos"),
             {"responsable": self.usuario_biomedico.pk},
         )
-        self.assertEqual(respuesta.context["responsable_elegido"], self.usuario_biomedico)
+        self.assertNotEqual(
+            respuesta.context["responsable_elegido"], self.usuario_biomedico
+        )
 
     def test_el_selector_de_responsables_solo_lista_su_grupo(self):
         self.client.force_login(self.usuario_soporte)
@@ -2787,10 +2820,11 @@ class AislamientoPorAreaTests(TestCase):
         self.assertNotIn(self.visita_sin_area, respuesta.context["atrasadas"])
         self.assertIn(self.visita_de_soporte, respuesta.context["atrasadas"])
 
-    def test_el_panel_del_grupo_ve_a_las_dos_ramas(self):
+    def test_el_panel_de_mantenimiento_no_cuenta_lo_de_biomedico(self):
+        """Cada area cuenta lo suyo: ni biomedico ni soporte entran aqui."""
         self.client.force_login(self.usuario_mantenimiento)
         respuesta = self.client.get(reverse("panel_mantenimiento_equipos"))
-        self.assertIn(self.visita_de_biomedico, respuesta.context["atrasadas"])
+        self.assertNotIn(self.visita_de_biomedico, respuesta.context["atrasadas"])
         self.assertNotIn(self.visita_de_soporte, respuesta.context["atrasadas"])
 
     def test_quien_no_tiene_area_ve_el_panel_vacio(self):
@@ -4107,11 +4141,17 @@ class PlanEnElAltaTests(TestCase):
         self.assertFalse(formulario.is_valid())
         self.assertIn("responsable_plan", formulario.errors)
 
-    def test_el_responsable_del_plan_puede_ser_de_un_area_hermana(self):
-        # BIOMEDICO y MANTENIMIENTO comparten cola.
-        hermano = self._usuario_en("zz_alta_mant", "MANTENIMIENTO", "MAN")
+    def test_el_responsable_del_plan_no_puede_ser_de_otra_area(self):
+        """Las tres areas estan separadas: mantenimiento no entra aqui.
+
+        Antes biomedico y mantenimiento compartian cola y esta persona si
+        aparecia en el selector.
+        """
+        de_otra_area = self._usuario_en("zz_alta_mant", "MANTENIMIENTO", "MAN")
         formulario = DispositivoCreateForm(usuario=self.registrante)
-        self.assertIn(hermano, formulario.fields["responsable_plan"].queryset)
+        self.assertNotIn(
+            de_otra_area, formulario.fields["responsable_plan"].queryset
+        )
 
 
 class AreaQueAtiendeTests(TestCase):
@@ -4252,7 +4292,9 @@ class TicketMantenimientoTests(TestCase):
         if "anio" not in datos:
             datos["anio"] = timezone.localdate().year
         if "correlativo" not in datos:
-            datos["correlativo"] = siguiente_correlativo(datos["anio"])
+            datos["correlativo"] = siguiente_correlativo(
+                datos["anio"], datos["area_destino"].nombre_unidad
+            )
         return TicketMantenimiento(**datos)
 
     def _ticket_de_prueba(self, **cambios):
@@ -4260,20 +4302,40 @@ class TicketMantenimientoTests(TestCase):
         ticket.save()
         return ticket
 
-    def test_el_numero_del_ticket_lleva_prefijo_anio_y_cinco_digitos(self):
+    def test_el_numero_del_ticket_lleva_el_area_el_anio_y_cuatro_digitos(self):
         ticket = self._ticket_de_prueba()
-        self.assertEqual(ticket.numero_ticket, f"TK-{ticket.anio}-00001")
+        self.assertEqual(ticket.numero_ticket, f"TK-B-{ticket.anio}-0001")
+
+    def test_dos_areas_pueden_tener_el_mismo_correlativo(self):
+        """El prefijo es lo unico que los distingue, y por eso tiene que ir.
+
+        Cada area numera por su cuenta: dos encargos distintos llevan el
+        correlativo 1 el mismo anio y no chocan.
+        """
+        de_biomedico = self._ticket_de_prueba()
+        de_soporte = self._ticket_de_prueba(area_destino=self.u_soporte)
+
+        self.assertEqual(de_biomedico.correlativo, de_soporte.correlativo)
+        self.assertNotEqual(de_biomedico.numero_ticket, de_soporte.numero_ticket)
+        self.assertTrue(de_soporte.numero_ticket.startswith("TK-ST-"))
 
     def test_un_ticket_sin_guardar_no_tiene_numero(self):
         self.assertEqual(self._armar_ticket(correlativo=1).numero_ticket, "SIN ASIGNAR")
 
     def test_el_correlativo_reinicia_cada_anio(self):
-        self.assertEqual(siguiente_correlativo(2026), 1)
-        self.assertEqual(siguiente_correlativo(2026), 2)
-        self.assertEqual(siguiente_correlativo(2027), 1)
+        self.assertEqual(siguiente_correlativo(2026, "BIOMEDICO"), 1)
+        self.assertEqual(siguiente_correlativo(2026, "BIOMEDICO"), 2)
+        self.assertEqual(siguiente_correlativo(2027, "BIOMEDICO"), 1)
+
+    def test_cada_area_lleva_su_propia_serie(self):
+        """Pedir un numero en un area no mueve el contador de las otras."""
+        self.assertEqual(siguiente_correlativo(2026, "BIOMEDICO"), 1)
+        self.assertEqual(siguiente_correlativo(2026, "MANTENIMIENTO"), 1)
+        self.assertEqual(siguiente_correlativo(2026, "SOPORTE TECNOLOGICO"), 1)
+        self.assertEqual(siguiente_correlativo(2026, "BIOMEDICO"), 2)
 
     def test_los_numeros_no_se_repiten_al_pedirlos_en_serie(self):
-        numeros = [siguiente_correlativo(2030) for _ in range(5)]
+        numeros = [siguiente_correlativo(2030, "BIOMEDICO") for _ in range(5)]
         self.assertEqual(numeros, [1, 2, 3, 4, 5])
 
     def test_el_correlativo_se_pide_con_la_fila_bloqueada(self):
@@ -4288,7 +4350,7 @@ class TicketMantenimientoTests(TestCase):
             return real(queryset, *args, **kwargs)
 
         with mock.patch.object(QuerySet, "select_for_update", espia):
-            siguiente_correlativo(2031)
+            siguiente_correlativo(2031, "BIOMEDICO")
         self.assertIn(CorrelativoTicket, pedidos)
 
     def test_dos_tickets_no_pueden_compartir_numero(self):
@@ -4416,10 +4478,15 @@ class TicketMantenimientoTests(TestCase):
         self.assertFalse(puede_actuar_sobre_ticket(self.otro_tecnico, ticket))
         self.assertTrue(puede_reasignar_ticket(self.otro_tecnico, ticket))
 
-    def test_reasigna_quien_es_de_un_area_hermana(self):
-        # BIOMEDICO y MANTENIMIENTO numeran juntas.
+    def test_no_reasigna_quien_es_de_otra_area(self):
+        """Ninguna de las tres areas toca los encargos de otra."""
         ticket = self._ticket_de_prueba(asignado_a=self.tecnico_asignado)
-        self.assertTrue(puede_reasignar_ticket(self.hermano_de_area, ticket))
+        self.assertFalse(puede_reasignar_ticket(self.hermano_de_area, ticket))
+
+    def test_reasigna_el_companero_de_la_misma_area(self):
+        """La valvula del diseno sigue abierta dentro del area."""
+        ticket = self._ticket_de_prueba(asignado_a=self.tecnico_asignado)
+        self.assertTrue(puede_reasignar_ticket(self.otro_tecnico, ticket))
 
     def test_quien_es_de_otra_area_no_reasigna(self):
         ticket = self._ticket_de_prueba(asignado_a=self.tecnico_asignado)
@@ -5216,7 +5283,7 @@ class ZonaDelSolicitanteTests(TestCase):
         self.assertEqual(ticket.solicitante, self.auxiliar)
         self.assertEqual(ticket.estado, EstadoTicket.PEDIDO)
         self.assertEqual(
-            ticket.numero_ticket, f"TK-{timezone.localdate().year}-00001"
+            ticket.numero_ticket, f"TK-B-{timezone.localdate().year}-0001"
         )
 
     def test_el_ticket_sin_equipo_nace_sin_criticidad(self):
@@ -5249,7 +5316,7 @@ class ZonaDelSolicitanteTests(TestCase):
                     problema="No enciende.",
                 )
 
-        self.assertEqual(siguiente_correlativo(anio), 1)
+        self.assertEqual(siguiente_correlativo(anio, "BIOMEDICO"), 1)
 
     def test_pedir_ayuda_crea_el_ticket_y_lleva_a_mis_tickets(self):
         self.client.force_login(self.auxiliar)
@@ -6714,15 +6781,15 @@ class ZonaDelSolicitanteTests(TestCase):
             any(ticket.numero_ticket in aviso for aviso in avisos), avisos
         )
 
-    def test_reasignar_dentro_del_grupo_se_queda_en_el_detalle(self):
-        # El contrario del anterior: entre areas hermanas quien reasigno sigue
+    def test_reasignar_dentro_del_area_se_queda_en_el_detalle(self):
+        # El contrario del anterior: dentro del area quien reasigno sigue
         # pudiendo ver el encargo, y no hay por que sacarlo de la pantalla.
         ticket = self._pedir_por(self.monitor_critico)
         self.client.force_login(self.tecnico_biomedico)
 
         respuesta = self.client.post(
             reverse("reasignar_ticket_equipos", args=[ticket.pk]),
-            {"asignado_a": str(self.tecnico_mantenimiento.pk)},
+            {"asignado_a": str(self.otro_biomedico.pk)},
         )
 
         self.assertRedirects(
@@ -7179,7 +7246,7 @@ class ReporteTicketsTests(TestCase):
             criticidad=criticidad,
             estado=estado,
             anio=fecha.year,
-            correlativo=siguiente_correlativo(fecha.year),
+            correlativo=siguiente_correlativo(fecha.year, area.nombre_unidad),
         )
         return ticket
 
@@ -7494,3 +7561,97 @@ class SembrarEquiposPruebaTests(TestCase):
         salida = self._correr("--borrar")
 
         self.assertIn("0 equipos", salida)
+
+
+class SolicitudSinEquipoTests(TestCase):
+    """Mantenimiento tambien atiende lo que no es un aparato.
+
+    Instalaciones, cableado, una puerta, el cielo falso: trabajo real del
+    area que antes no se podia registrar sin inventarse un equipo.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        from usuario.models import PerfilUnidad
+
+        cls.admin = User.objects.create_user("zz_sineq_admin", password="x")
+
+        def unidad(nombre):
+            return Unidad.objects.get_or_create(
+                nombre_unidad=nombre,
+                defaults={"creado_por": cls.admin, "modificado_por": cls.admin},
+            )[0]
+
+        cls.u_mantenimiento = unidad("MANTENIMIENTO")
+        cls.u_biomedico = unidad("BIOMEDICO")
+
+        cls.tecnico = User.objects.create_user("zz_sineq_tec", password="x")
+        PerfilUnidad.objects.create(
+            usuario=cls.tecnico,
+            servicio_unidad=cls.u_mantenimiento,
+            rol="digitador",
+        )
+        cls.solicitante = User.objects.create_user("zz_sineq_sol", password="x")
+
+    def _pedir(self, **cambios):
+        datos = dict(
+            sin_equipo=True,
+            area_destino=self.u_mantenimiento,
+            asignado_a=self.tecnico,
+            problema="Falta cableado en la bodega.",
+        )
+        datos.update(cambios)
+        return crear_ticket(self.solicitante, **datos)
+
+    def test_se_puede_pedir_sin_nombrar_ningun_equipo(self):
+        ticket = self._pedir()
+
+        self.assertTrue(ticket.sin_equipo)
+        self.assertIsNone(ticket.dispositivo)
+        self.assertEqual(ticket.equipo_descrito, "")
+        self.assertEqual(ticket.ficha_o_inventario, "")
+
+    def test_lleva_numero_del_area_como_cualquier_otro(self):
+        """No es un encargo de segunda: entra en la misma serie."""
+        ticket = self._pedir()
+
+        self.assertTrue(ticket.numero_ticket.startswith("TK-M-"))
+
+    def test_la_descripcion_sigue_siendo_obligatoria(self):
+        """Sin equipo y sin descripcion, el encargo no dice nada de nada."""
+        with self.assertRaises(ValidationError) as fallo:
+            self._pedir(problema="")
+
+        self.assertIn("problema", fallo.exception.error_dict)
+
+    def test_no_se_puede_marcar_sin_equipo_y_nombrar_uno(self):
+        """Una de las dos cosas: el reporte no sabria en que columna va."""
+        with self.assertRaises(ValidationError) as fallo:
+            self._pedir(equipo_descrito="Impresora")
+
+        self.assertIn("sin_equipo", fallo.exception.error_dict)
+
+    def test_cuenta_en_el_reporte_y_se_puede_separar(self):
+        """Lo que pidio el usuario: que cuenten, sin confundirse con averias."""
+        self._pedir()
+        self._pedir(problema="Reparar la puerta de bodega.")
+
+        resumen = resumen_tickets()
+
+        self.assertEqual(resumen["total"], 2)
+        por_objeto = {f["nombre"]: f["total"] for f in resumen["por_objeto"]}
+        self.assertEqual(por_objeto["Trabajo sin equipo"], 2)
+
+    def test_la_casilla_solo_aparece_en_mantenimiento(self):
+        """En soporte y en biomedico siempre hay un aparato de por medio."""
+        de_mantenimiento = PedirAyudaForm(
+            usuario=self.solicitante,
+            data={"area_destino": str(self.u_mantenimiento.pk)},
+        )
+        de_biomedico = PedirAyudaForm(
+            usuario=self.solicitante,
+            data={"area_destino": str(self.u_biomedico.pk)},
+        )
+
+        self.assertIn("sin_equipo", de_mantenimiento.fields)
+        self.assertNotIn("sin_equipo", de_biomedico.fields)

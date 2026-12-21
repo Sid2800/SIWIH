@@ -137,6 +137,12 @@ def resumen_tickets(
     Cada reparto suma el total: los encargos sin criticidad salen como "Sin
     clasificar" en vez de quedar fuera, que es como un reporte pierde justo
     los que nadie ha mirado.
+
+    Por lo mismo hay un reparto por objeto. Los trabajos que no son de ningun
+    aparato -cableado, una puerta, cielo falso- ya cuentan en el total y en
+    los demas repartos, pero mezclados con las averias no se pueden medir: el
+    area de mantenimiento dedica a eso una parte de su tiempo y sin esta fila
+    no hay forma de decir cuanta.
     """
     tickets = _filtrar(desde, hasta, area, criticidad, estado, visibles)
 
@@ -147,6 +153,11 @@ def resumen_tickets(
         ),
         "por_area": _desglose(
             tickets, "area_destino__nombre_unidad", lambda v: v
+        ),
+        "por_objeto": _desglose(
+            tickets,
+            "sin_equipo",
+            lambda v: "Trabajo sin equipo" if v else "Equipos",
         ),
         "por_criticidad": _desglose(
             tickets,

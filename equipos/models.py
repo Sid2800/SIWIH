@@ -13,6 +13,10 @@ from django.utils import timezone
 from expediente.models import ExpedienteUbicacion
 from rrhh.models import Empleado
 
+# Importar el servicio desde el modelo no cierra ningun circulo: el
+# servicio de areas solo mira rrhh, servicio y usuario, nunca este modulo.
+from equipos.services.area_service import prefijo_de_area
+
 # Helpers de normalizacion.
 # Se ejecutan antes de guardar para evitar datos repetidos con espacios,
 # inventarios demasiado largos o catalogos escritos con distintas mayusculas.
@@ -2416,24 +2420,39 @@ class EstadoTicket(models.IntegerChoices):
 
 
 class CorrelativoTicket(models.Model):
-    """Contador de tickets de un anio.
+    """Contador de tickets de un area en un anio.
 
-    Una fila por anio con el ultimo numero entregado. Existe aparte de
+    Una fila por area y anio con el ultimo numero entregado. Existe aparte de
     TicketMantenimiento porque el correlativo reinicia cada enero y no puede
     salir del `pk`, que nunca reinicia; ademas la fila es lo que se bloquea
     para que dos peticiones simultaneas no reciban el mismo turno.
+
+    El area es parte de la llave porque cada una numera por su cuenta: el
+    primer encargo del anio de soporte tecnologico y el primero de biomedico
+    son los dos el numero 1, y solo el prefijo los distingue. Se guarda el
+    nombre de la unidad y no su llave foranea a proposito: el contador debe
+    seguir valiendo aunque la fila de la unidad se reemplace, y una serie de
+    numeracion que un `on_delete` pueda arrastrar es una serie que puede
+    reiniciarse sola.
     """
 
-    anio = models.PositiveIntegerField(unique=True)
+    anio = models.PositiveIntegerField()
+    area = models.CharField(max_length=100, default="")
     ultimo = models.PositiveIntegerField(default=0)
 
     class Meta:
         db_table = "equipo_correlativo_ticket"
         verbose_name = "Correlativo de tickets"
         verbose_name_plural = "Correlativos de tickets"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["anio", "area"],
+                name="equipo_correlativo_anio_area_unico",
+            ),
+        ]
 
     def __str__(self):
-        return f"{self.anio}: {self.ultimo}"
+        return f"{self.area} {self.anio}: {self.ultimo}"
 
 
 class TicketMantenimiento(models.Model):
@@ -2470,6 +2489,21 @@ class TicketMantenimiento(models.Model):
         max_length=60,
         blank=True,
         verbose_name="Ficha o inventario",
+    )
+    # Trabajos que no son de ningun aparato: cableado, una puerta, el cielo
+    # falso. Es un campo propio y no un equipo escrito a mano con el nombre
+    # del trabajo porque los reportes cuentan equipos: "CABLEADO" colado en
+    # esa columna es un equipo fantasma que el hospital no tiene, y que
+    # ademas se repite con otro nombre cada vez que alguien lo escribe. Con
+    # la marca aparte, estas solicitudes se cuentan igual de bien y se pueden
+    # separar de las averias cuando interesa.
+    sin_equipo = models.BooleanField(
+        default=False,
+        verbose_name="Trabajo sin equipo",
+        help_text=(
+            "Instalaciones, cableado, puertas, cielo falso: trabajo que no "
+            "pertenece a ningún aparato del inventario."
+        ),
     )
     area_destino = models.ForeignKey(
         "servicio.Unidad",
@@ -2554,7 +2588,7 @@ class TicketMantenimiento(models.Model):
             # La garantia real contra dos turnos iguales. Sin condicion, asi
             # que MySQL la respeta (no es el caso del aviso W036).
             models.UniqueConstraint(
-                fields=["anio", "correlativo"],
+                fields=["anio", "area_destino", "correlativo"],
                 name="equipo_ticket_correlativo_unico",
             ),
         ]
@@ -2571,21 +2605,38 @@ class TicketMantenimiento(models.Model):
 
     @property
     def numero_ticket(self):
-        """El turno que se canta: TK-2026-00001."""
+        """El turno que se canta: TK-ST-2026-0001.
+
+        El area va en el numero porque cada una numera por su cuenta: sin el
+        prefijo, el 0001 de soporte tecnologico y el de biomedico serian el
+        mismo nombre para dos encargos distintos. El anio se mantiene porque
+        el contador reinicia cada enero, y sin el los numeros empezarian a
+        repetirse al ano siguiente.
+        """
         if not self.pk:
             return "SIN ASIGNAR"
-        return f"{self.PREFIJO}-{self.anio}-{self.correlativo:05d}"
+        prefijo = prefijo_de_area(
+            self.area_destino.nombre_unidad if self.area_destino_id else ""
+        )
+        partes = [self.PREFIJO, prefijo, str(self.anio), f"{self.correlativo:04d}"]
+        return "-".join(parte for parte in partes if parte)
 
     def clean(self):
         errores = {}
         self.equipo_descrito = (self.equipo_descrito or "").strip()
         self.solicitado_por = (self.solicitado_por or "").strip()
 
-        if self.dispositivo_id and self.equipo_descrito:
+        if self.sin_equipo and (self.dispositivo_id or self.equipo_descrito):
+            # Marcarlo como trabajo sin equipo y nombrar uno a la vez deja al
+            # reporte sin saber en que columna va. Una de las dos cosas.
+            errores["sin_equipo"] = (
+                "Es un trabajo sin equipo: no se nombra ningún aparato."
+            )
+        elif self.dispositivo_id and self.equipo_descrito:
             errores["equipo_descrito"] = (
                 "El equipo ya está registrado: no se describe a mano."
             )
-        elif not self.dispositivo_id and not self.equipo_descrito:
+        elif not self.sin_equipo and not self.dispositivo_id and not self.equipo_descrito:
             errores["equipo_descrito"] = (
                 "Escriba el nombre del equipo si no está registrado."
             )

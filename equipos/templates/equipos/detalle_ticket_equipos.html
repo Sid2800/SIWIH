@@ -47,7 +47,9 @@ aceptar.
             <div class="atencion-tecnica__dato">
                 <dt>Equipo</dt>
                 <dd>
-                    {% if ticket.dispositivo %}
+                    {% if ticket.sin_equipo %}
+                        <em>Trabajo sin equipo</em>
+                    {% elif ticket.dispositivo %}
                         {{ ticket.dispositivo.tipo.nombre }}
                         {{ ticket.dispositivo.marca.nombre }}
                         <small>{{ ticket.dispositivo.codigo }}</small>

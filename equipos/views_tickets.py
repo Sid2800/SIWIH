@@ -200,6 +200,7 @@ def pedir_ayuda(request):
                 dispositivo=datos.get("dispositivo"),
                 equipo_descrito=datos.get("equipo_descrito", ""),
                 ficha_o_inventario=datos.get("ficha_o_inventario", ""),
+                sin_equipo=datos.get("sin_equipo", False),
                 area_destino=datos.get("area_destino"),
                 asignado_a=datos["asignado_a"],
                 problema=datos["problema"],

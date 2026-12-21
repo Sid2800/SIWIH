@@ -61,6 +61,15 @@ fila real nunca entra en ese filtro.
   personas o más, el combo de *quién le puede ayudar* aparece en las tres
   y se puede escribir para filtrar. Esa es la única forma de probarlo:
   con una sola persona el sistema oculta el combo a propósito.
+- **Aislamiento entre áreas**: `prueba_bio1` no ve nada de Mantenimiento ni
+  de Soporte, y al revés. Una cuenta de superusuario sí ve las tres, así que
+  esto no se puede comprobar desde la suya.
+- **Numeración**: cada área lleva su propia serie con su prefijo —
+  `TK-B-2026-0001`, `TK-M-2026-0001`, `TK-ST-2026-0001`. Dos áreas pueden
+  tener el mismo correlativo el mismo año; el prefijo es lo que los separa.
+- **Trabajo sin equipo**: pidiendo ayuda a Mantenimiento aparece la casilla
+  *No es por un equipo*, para cableado, puertas o cielo falso. En Soporte y
+  en Biomédico no aparece, porque ahí siempre hay un aparato de por medio.
 
 ---
 

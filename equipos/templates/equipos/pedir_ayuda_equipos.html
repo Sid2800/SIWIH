@@ -49,7 +49,7 @@
 
             <div class="atencion-tecnica__campos">
                 {% for campo in formulario %}
-                    {% if campo.name == 'dispositivo' or campo.name == 'equipo_descrito' or campo.name == 'ficha_o_inventario' %}
+                    {% if campo.name == 'dispositivo' or campo.name == 'equipo_descrito' or campo.name == 'ficha_o_inventario' or campo.name == 'sin_equipo' %}
                         <div class="atencion-tecnica__campo">
                             <label for="{{ campo.id_for_label }}">{{ campo.label }}</label>
                             {{ campo }}

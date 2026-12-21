@@ -85,16 +85,21 @@ def area_que_atiende(dispositivo):
     return categoria.area_responsable
 
 
-def siguiente_correlativo(anio):
-    """Entrega el siguiente numero de ticket del anio, empezando en 1.
+def siguiente_correlativo(anio, area):
+    """Entrega el siguiente numero del anio para esa area, empezando en 1.
 
     Es el unico punto del modulo que bloquea en vez de numerar por `pk`: el
     correlativo reinicia cada enero, asi que no puede salir del id, y hay que
     leer el ultimo entregado y sumarle uno. Si dos peticiones leyeran a la vez
-    recibirian el mismo turno; `select_for_update` sobre la fila del anio hace
-    que la segunda espere a la primera. El bloqueo evita que el error llegue a
-    un usuario; lo que hace imposible un duplicado es el constraint
+    recibirian el mismo turno; `select_for_update` sobre la fila hace que la
+    segunda espere a la primera. El bloqueo evita que el error llegue a un
+    usuario; lo que hace imposible un duplicado es el constraint
     `equipo_ticket_correlativo_unico` de la tabla de tickets.
+
+    La fila es por area y anio, no por anio: cada area numera por su cuenta,
+    de modo que el encargo numero 1 de soporte tecnologico y el numero 1 de
+    biomedico conviven. Dos areas distintas no se bloquean entre si, que es
+    ademas lo que uno quiere de un contador compartido por tres equipos.
 
     El llamador debe pedir el numero dentro de la misma transaccion que
     inserta el ticket: esta funcion cierra su `atomic` al volver, de modo que
@@ -103,8 +108,10 @@ def siguiente_correlativo(anio):
     IntegrityError crudo y no con un ValidationError.
     """
     with transaction.atomic():
-        CorrelativoTicket.objects.get_or_create(anio=anio)
-        fila = CorrelativoTicket.objects.select_for_update().get(anio=anio)
+        CorrelativoTicket.objects.get_or_create(anio=anio, area=area)
+        fila = CorrelativoTicket.objects.select_for_update().get(
+            anio=anio, area=area
+        )
         fila.ultimo += 1
         fila.save(update_fields=["ultimo"])
         return fila.ultimo
@@ -197,6 +204,7 @@ def crear_ticket(
     dispositivo=None,
     equipo_descrito="",
     ficha_o_inventario="",
+    sin_equipo=False,
     area_destino=None,
     asignado_a=None,
     problema="",
@@ -222,6 +230,7 @@ def crear_ticket(
         dispositivo=dispositivo,
         equipo_descrito=equipo_descrito,
         ficha_o_inventario=ficha_o_inventario,
+        sin_equipo=sin_equipo,
         area_destino=area_destino,
         asignado_a=asignado_a,
         criticidad=criticidad,
@@ -289,7 +298,9 @@ def _dar_de_alta(creado_por, motivo, **campos):
         ticket = TicketMantenimiento(
             creado_por=creado_por,
             anio=hoy.year,
-            correlativo=siguiente_correlativo(hoy.year),
+            correlativo=siguiente_correlativo(
+                hoy.year, campos["area_destino"].nombre_unidad
+            ),
             **campos,
         )
         ticket.save()

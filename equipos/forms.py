@@ -15,7 +15,7 @@ from usuario.models import PerfilUnidad
 from .permisos import areas_visibles, puede_actuar_sobre_dispositivo
 from .services.area_service import (
     AREAS_DE_MANTENIMIENTO,
-    areas_hermanas,
+    areas_del_usuario,
     usuarios_en_areas,
 )
 from .services.ticket_service import (
@@ -773,7 +773,7 @@ class DispositivoCreateForm(forms.ModelForm):
             del self.fields["responsable_plan"]
         else:
             responsables = usuarios_de_mantenimiento()
-            areas = areas_hermanas(self.usuario) if self.usuario else ()
+            areas = areas_del_usuario(self.usuario) if self.usuario else ()
             if areas:
                 # El calendario filtra por responsable Y por area del equipo:
                 # un responsable de otro grupo dejaria la visita en el
@@ -2431,6 +2431,20 @@ class PedirAyudaForm(forms.Form):
             attrs={"class": "formularioCampo-text", "maxlength": 60},
         ),
     )
+    sin_equipo = forms.BooleanField(
+        required=False,
+        label="No es por un equipo",
+        help_text=(
+            "Instalaciones, cableado, puertas, ventanas, cielo falso: "
+            "trabajo que no pertenece a ningún aparato."
+        ),
+        widget=forms.CheckboxInput(
+            attrs={
+                "class": "formularioCampo-check",
+                "data-sin-equipo": "1",
+            },
+        ),
+    )
     area_destino = forms.ModelChoiceField(
         queryset=Unidad.objects.none(),
         label="¿A quién le pide ayuda?",
@@ -2484,6 +2498,14 @@ class PedirAyudaForm(forms.Form):
                 nombre_unidad__in=AREAS_DE_MANTENIMIENTO
             ).order_by("nombre_unidad")
             area = self._area_elegida()
+
+        # Un trabajo sin equipo solo lo hay en mantenimiento: cableado,
+        # puertas, cielo falso. Soporte tecnologico y biomedico siempre
+        # trabajan sobre un aparato, y dejar ahi la casilla solo invita a
+        # marcarla por error y a que el encargo llegue sin decir de que es.
+        # Con equipo registrado tampoco: ya se nombro el aparato.
+        if elegido is not None or area is None or area.nombre_unidad != "MANTENIMIENTO":
+            del self.fields["sin_equipo"]
 
         self.area_destino_efectiva = area
 
@@ -2620,7 +2642,18 @@ class PedirAyudaForm(forms.Form):
         datos = super().clean()
         dispositivo = datos.get("dispositivo")
 
-        if dispositivo is None and not datos.get("equipo_descrito"):
+        sin_equipo = datos.get("sin_equipo", False)
+
+        if sin_equipo and datos.get("equipo_descrito"):
+            # Marcar que no hay equipo y escribir uno a la vez deja al
+            # reporte sin saber en que columna va el encargo.
+            self.add_error(
+                "equipo_descrito",
+                "Marcó que no es por un equipo: deje este campo vacío.",
+            )
+        elif not sin_equipo and dispositivo is None and not datos.get(
+            "equipo_descrito"
+        ):
             self.add_error(
                 "equipo_descrito",
                 "Escriba el nombre del equipo si no está registrado.",

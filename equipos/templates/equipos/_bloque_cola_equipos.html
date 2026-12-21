@@ -23,7 +23,9 @@
                 <td data-titulo="Número" class="atencion-tecnica__principal">{{ ticket.numero_ticket }}</td>
                 <td data-titulo="Fecha">{{ ticket.fecha_solicitud|date:"d/m/Y" }}</td>
                 <td data-titulo="Equipo">
-                    {% if ticket.dispositivo %}
+                    {% if ticket.sin_equipo %}
+                        <em>Trabajo sin equipo</em>
+                    {% elif ticket.dispositivo %}
                         {{ ticket.dispositivo.tipo.nombre }}
                         {{ ticket.dispositivo.marca.nombre }}
                     {% else %}

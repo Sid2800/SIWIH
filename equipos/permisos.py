@@ -16,7 +16,7 @@ cuentan el rol con su unidad y ser superusuario.
 from core.constants import permisos as constantes
 from usuario.permisos import verificar_permisos_usuario
 
-from .services.area_service import areas_hermanas, usuarios_en_areas
+from .services.area_service import areas_del_usuario, usuarios_en_areas
 
 # Quien ve el trabajo de todas las areas. El area no concede permisos: esto
 # no abre el modulo a nadie, solo dice a quien no se le acota la cola.
@@ -118,6 +118,15 @@ def puede_ver_todas_las_areas(user):
 def areas_visibles(user):
     """Areas cuyo trabajo puede ver el usuario; None si puede ver todas.
 
+    Las tres areas estan separadas: soporte tecnologico no ve los encargos ni
+    los equipos de biomedico ni los de mantenimiento, y a la inversa. Cada
+    quien recibe aqui su propia area y nada mas, de modo que el aislamiento
+    sale de un solo sitio y no de que cada vista se acuerde de filtrar.
+
+    La excepcion es quien ve todas las areas -superusuario y rol admin-, que
+    no es un departamento sino quien supervisa a los tres: sin esa salida
+    nadie podria sacar un reporte del conjunto.
+
     None y () significan cosas opuestas a proposito: None es "sin filtro" y
     solo lo recibe quien ve todas las areas, mientras que () es "ninguna" y es
     lo que recibe quien no tiene area, para que vea una cola vacia.
@@ -125,7 +134,7 @@ def areas_visibles(user):
     if puede_ver_todas_las_areas(user):
         return None
 
-    return areas_hermanas(user)
+    return areas_del_usuario(user)
 
 
 def _area_es_de_su_grupo(user, area):
@@ -172,7 +181,7 @@ def puede_ver_calendario_de(user, otro):
     # Se pregunta lo mismo que usa el selector para armar su lista
     # (pertenecer a alguna area del grupo). Con area_de, quien pertenece a dos
     # areas saldria en el desplegable y luego no se podria elegir.
-    return otro.pk in usuarios_en_areas(areas_hermanas(user))
+    return otro.pk in usuarios_en_areas(areas_del_usuario(user))
 
 
 def puede_actuar_sobre_orden(user, orden):
