@@ -4771,6 +4771,15 @@ class ZonaDelSolicitanteTests(TestCase):
         self.assertIsNone(formulario.initial.get("asignado_a"))
 
     def test_el_aviso_de_la_rotacion_solo_sale_en_mantenimiento(self):
+        # Con dos en el area: el aviso acompana a la eleccion, y donde hay
+        # una sola persona no hay eleccion ni desplegable donde ponerlo.
+        from usuario.models import PerfilUnidad
+
+        PerfilUnidad.objects.create(
+            usuario=User.objects.create_user("zz_zona_man2", password="x"),
+            servicio_unidad=self.u_mantenimiento,
+            rol="digitador",
+        )
         electrico = self._equipo_electrico_a_mi_cargo()
 
         en_mantenimiento = PedirAyudaForm(
@@ -4794,6 +4803,57 @@ class ZonaDelSolicitanteTests(TestCase):
 
         self.assertFalse(formulario.is_valid())
         self.assertIn("problema", formulario.errors)
+
+    def test_con_un_solo_responsable_no_hay_desplegable(self):
+        # Un desplegable de un solo elemento no es una eleccion: es un paso
+        # de mas y una forma de equivocarse, porque se puede dejar sin tocar.
+        electrico = self._equipo_electrico_a_mi_cargo()
+
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar, initial={"dispositivo": electrico.pk}
+        )
+
+        self.assertEqual(formulario.responsable_unico, self.tecnico_mantenimiento)
+        self.assertTrue(formulario.fields["asignado_a"].widget.is_hidden)
+
+    def test_con_varios_responsables_el_desplegable_se_queda(self):
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            initial={"dispositivo": self.monitor_critico.pk},
+        )
+
+        self.assertIsNone(formulario.responsable_unico)
+        self.assertFalse(formulario.fields["asignado_a"].widget.is_hidden)
+
+    def test_el_campo_oculto_sigue_sin_aceptar_a_otra_persona(self):
+        # Oculto no es confiado: el valor se valida contra el mismo queryset
+        # de una sola persona, asi que un POST a mano no puede dirigir el
+        # encargo a otra.
+        electrico = self._equipo_electrico_a_mi_cargo()
+
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            data=self._datos(
+                dispositivo=str(electrico.pk),
+                asignado_a=str(self.tecnico_soporte.pk),
+            ),
+        )
+
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("asignado_a", formulario.errors)
+
+    def test_el_desplegable_de_personas_se_marca_para_buscarse(self):
+        # La clase y el atributo son el contrato con el script que enciende
+        # el buscador; sin ellos el campo queda como un desplegable pelado.
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            initial={"dispositivo": self.monitor_critico.pk},
+        )
+
+        self.assertEqual(
+            formulario.fields["asignado_a"].widget.attrs["data-buscador"],
+            "personas",
+        )
 
     # ---- El aviso de lo que espera a su nombre -------------------------
 

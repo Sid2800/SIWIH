@@ -2440,7 +2440,12 @@ class PedirAyudaForm(forms.Form):
         queryset=User.objects.none(),
         label="¿Quién le puede ayudar?",
         empty_label="Seleccione a la persona",
-        widget=forms.Select(attrs={"class": "formularioCampo-select"}),
+        widget=forms.Select(
+            attrs={
+                "class": "formularioCampo-select atencion-tecnica__buscador",
+                "data-buscador": "personas",
+            },
+        ),
         help_text="En mantenimiento rotan: si no está, el área puede pasarlo a otra persona.",
     )
     problema = forms.CharField(
@@ -2502,8 +2507,36 @@ class PedirAyudaForm(forms.Form):
         if area is None or area.nombre_unidad != "MANTENIMIENTO":
             self.fields["asignado_a"].help_text = ""
 
+        self._resolver_responsable()
+
         if not self.is_bound:
             self._precargar(elegido)
+
+    def _resolver_responsable(self):
+        """Donde hay una sola persona no hay nada que elegir.
+
+        Un desplegable de un solo elemento no es una eleccion: es un paso de
+        mas y una forma de equivocarse, porque se puede dejar sin tocar. En
+        soporte tecnologico hay una persona y en mantenimiento varias, asi
+        que la pantalla no puede decidirlo de antemano: lo decide el area del
+        equipo, cada vez.
+
+        El campo no se quita -el servicio necesita a quien va dirigido-, se
+        vuelve oculto y la plantilla escribe el nombre como dato. Oculto no
+        es lo mismo que confiado: el valor sigue validandose contra el mismo
+        queryset de una sola persona, asi que un POST a mano no puede
+        dirigir el encargo a otra.
+        """
+        self.responsable_unico = None
+
+        candidatos = list(self.fields["asignado_a"].queryset[:2])
+
+        if len(candidatos) != 1:
+            return
+
+        self.responsable_unico = candidatos[0]
+        self.fields["asignado_a"].widget = forms.HiddenInput()
+        self.fields["asignado_a"].help_text = ""
 
     def _precargar(self, dispositivo):
         """Lo que el sistema ya sabe no se le vuelve a preguntar a nadie.

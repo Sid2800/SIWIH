@@ -10914,3 +10914,21 @@ form.equipos-catalogo__buscador {
       width: 100%;
    }
 }
+
+/* El buscador de personas. Solo se ajusta la altura y el aire: el color del
+   control y del desplegable los pone el bloque general de select2, que ya
+   voltea con el tema, y duplicarlo aqui seria tener dos sitios donde
+   corregir el mismo color. */
+.atencion-tecnica .select2-container .select2-selection--single {
+   height: 3.6rem !important;
+}
+
+.atencion-tecnica .select2-container .select2-selection__rendered {
+   font-size: 1.3rem;
+   line-height: 3.6rem;
+   padding-left: 1rem;
+}
+
+.atencion-tecnica .select2-container .select2-selection__arrow {
+   height: 3.6rem;
+}
