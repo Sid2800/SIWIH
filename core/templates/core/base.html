@@ -119,7 +119,15 @@
             <li>
                <a href="{% url 'inicio_equipos' %}" class="bn-navegacion__enlace">
                   <i class="bi bi-device-hdd bn-navegacion-enlace__logo"></i>
-                  <span class="bn-navegacion-enlace__texto">Equipos</span>
+                  <span class="bn-navegacion-enlace__texto">
+                     Equipos
+                     {% with pendientes=request.user|encargos_pendientes %}
+                        {% if pendientes %}
+                           <span class="atencion-tecnica__contador"
+                                 title="Solicitudes de asistencia a su nombre">{{ pendientes }}</span>
+                        {% endif %}
+                     {% endwith %}
+                  </span>
                </a>
             </li>
             {% endif %}
@@ -135,7 +143,7 @@
                <a href="{% url 'mis_equipos_equipos' %}" class="bn-navegacion__enlace">
                   <i class="bi bi-tools bn-navegacion-enlace__logo"></i>
                   <span class="bn-navegacion-enlace__texto">
-                     Mis equipos / Pedir ayuda
+                     Atención Técnica / Mis equipos
                   </span>
                </a>
             </li>

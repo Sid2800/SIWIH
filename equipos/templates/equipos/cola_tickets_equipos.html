@@ -1,4 +1,5 @@
 {% extends 'core/base.html' %}
+{% load permisos_equipos %}
 
 {# La cola de quien atiende. Los sin clasificar van arriba y en su propio
    bloque: no se pueden ordenar contra los demas hasta que alguien les ponga
@@ -7,7 +8,7 @@
 {% block title %}Encargos{% endblock title %}
 
 {% block content %}
-<div class="contenedor2 equipos-pagina">
+<div class="contenedor2 equipos-pagina atencion-tecnica">
     <div class="equipos-listado__encabezado">
         <div class="equipos-listado__titulo">
             <div class="tituloFormulario">
@@ -36,6 +37,18 @@
             </div>
         </div>
     </div>
+
+    {# El aviso de lo que esta a su nombre. El menu lleva el mismo numero;
+       aqui se escribe con palabras porque es la pantalla donde se actua. #}
+    {% with pendientes=request.user|encargos_pendientes %}
+        {% if pendientes %}
+            <p class="atencion-tecnica__aviso">
+                <i class="bi bi-bell-fill"></i>
+                Tiene {{ pendientes }} solicitud{{ pendientes|pluralize:"es" }}
+                a su nombre esperando respuesta.
+            </p>
+        {% endif %}
+    {% endwith %}
 
     <p class="equipos-mantenimiento__nota">
         Los encargos no se atienden por orden de llegada sino por criticidad.
