@@ -9,6 +9,10 @@ La agrupacion de areas que comparten numeracion de ordenes vive solo en
 `GRUPOS_DE_NUMERACION`, porque no esta cerrada y asi se cambia en un sitio.
 """
 
+from django.db.models import Q
+
+from core.constants.choices_constants import EstadoRegistro
+from rrhh.models import Empleado
 from servicio.models import Unidad
 from usuario.models import PerfilUnidad
 
@@ -60,15 +64,37 @@ def unidad_de(user):
 
 
 def usuarios_en_areas(areas):
-    """Ids de los usuarios con perfil en alguna de las areas dadas.
+    """Ids de los usuarios que pertenecen a alguna de las areas dadas.
 
-    Sirve para acotar el selector de responsables del calendario. Se mira el
-    perfil y no `area_de` usuario por usuario para no hacer una consulta por
-    persona; el filtro real de lo que se ve sigue siendo el area del equipo.
+    A que area pertenece alguien lo dice RRHH: la unidad de su ficha de
+    personal, clinico o no. Esa es la tabla donde el hospital registra a su
+    gente, y donde el administrador la mueve de un area a otra; mirar solo
+    `PerfilUnidad` dejaba vacias las tres areas de mantenimiento aunque el
+    personal estuviera dado de alta, y con ellas los selectores de
+    responsable.
+
+    El perfil se sigue contando, unido a lo anterior: es como se resolvia
+    antes, y quitarlo sacaria de los selectores a quien hoy aparece por esa
+    via sin tener ficha en la unidad.
+
+    Solo personal activo y con usuario: a quien no puede iniciar sesion no se
+    le puede dirigir un encargo.
+
+    Devuelve un conjunto de ids y no una consulta porque sale de tres tablas.
+    Quien pregunte por una persona concreta usa `in`.
     """
-    return PerfilUnidad.objects.filter(
+    de_rrhh = Empleado.objects.filter(
+        Q(personal_no_clinico__servicio_unidad__nombre_unidad__in=areas)
+        | Q(personal_salud_empleado__servicio_unidad__nombre_unidad__in=areas),
+        estado=EstadoRegistro.ACTIVO,
+        usuario__isnull=False,
+    ).values_list("usuario_id", flat=True)
+
+    del_perfil = PerfilUnidad.objects.filter(
         servicio_unidad__nombre_unidad__in=areas
     ).values_list("usuario_id", flat=True)
+
+    return set(de_rrhh) | set(del_perfil)
 
 
 def grupo_de(area):

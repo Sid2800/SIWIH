@@ -46,6 +46,7 @@ from .services.area_service import (
     area_de,
     areas_hermanas,
     grupo_de,
+    usuarios_en_areas,
 )
 from .templatetags.permisos_equipos import encargos_pendientes
 from .permisos import (
@@ -4889,6 +4890,71 @@ class ZonaDelSolicitanteTests(TestCase):
         )
 
         self.assertFalse(formulario.area_sin_personal)
+
+    # ---- A que area pertenece alguien ---------------------------------
+
+    def _personal_no_clinico(self, usuario, unidad, estado=EstadoRegistro.ACTIVO):
+        from rrhh.models import PersonalNoClinico
+
+        empleado = Empleado.objects.create(
+            dni="08011990%05d" % usuario.pk,
+            primer_nombre="RRHH",
+            primer_apellido="PRUEBA",
+            estado=estado,
+            usuario=usuario,
+            creado_por=self.registrador,
+            modificado_por=self.registrador,
+        )
+        PersonalNoClinico.objects.create(
+            empleado=empleado,
+            servicio_unidad=unidad,
+            creado_por=self.registrador,
+            modificado_por=self.registrador,
+        )
+        return empleado
+
+    def test_pertenece_al_area_quien_la_tiene_en_su_ficha_de_rrhh(self):
+        """RRHH es donde el hospital registra a su gente, y donde la mueve.
+
+        Mirar solo el perfil dejaba vacias las tres areas de mantenimiento
+        aunque el personal estuviera dado de alta, y con ellas los
+        selectores de responsable.
+        """
+        tecnico = User.objects.create_user("zz_rrhh_sop", password="x")
+        self._personal_no_clinico(tecnico, self.u_soporte)
+
+        self.assertIn(tecnico.pk, usuarios_en_areas(["SOPORTE TECNOLOGICO"]))
+
+    def test_el_personal_inactivo_no_pertenece_a_ninguna_area(self):
+        retirado = User.objects.create_user("zz_rrhh_ret", password="x")
+        self._personal_no_clinico(
+            retirado, self.u_soporte, estado=EstadoRegistro.INACTIVO
+        )
+
+        self.assertNotIn(retirado.pk, usuarios_en_areas(["SOPORTE TECNOLOGICO"]))
+
+    def test_el_perfil_de_unidad_se_sigue_contando(self):
+        # Quitarlo sacaria de los selectores a quien hoy aparece por esa via
+        # sin tener ficha en la unidad.
+        self.assertIn(
+            self.tecnico_biomedico.pk, usuarios_en_areas(["BIOMEDICO"])
+        )
+
+    def test_la_ficha_de_rrhh_llena_el_desplegable_de_personas(self):
+        # La prueba de punta a punta: alguien dado de alta en RRHH aparece
+        # como posible responsable sin tocarle el perfil.
+        tecnico = User.objects.create_user("zz_rrhh_elec", password="x")
+        self._personal_no_clinico(tecnico, self.u_mantenimiento)
+        electrico = self._equipo_electrico_a_mi_cargo()
+
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar, initial={"dispositivo": electrico.pk}
+        )
+
+        self.assertIn(
+            tecnico.pk,
+            {u.pk for u in formulario.fields["asignado_a"].queryset},
+        )
 
     # ---- El aviso de lo que espera a su nombre -------------------------
 

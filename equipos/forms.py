@@ -2963,9 +2963,7 @@ class TicketDePapelForm(forms.Form):
             )
         elif (
             asignado is not None
-            and not usuarios_en_areas([area.nombre_unidad])
-            .filter(usuario_id=asignado.pk)
-            .exists()
+            and asignado.pk not in usuarios_en_areas([area.nombre_unidad])
         ):
             self.add_error(
                 "asignado_a",

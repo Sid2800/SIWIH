@@ -169,12 +169,10 @@ def puede_ver_calendario_de(user, otro):
     if otro.pk == user.pk or puede_ver_todas_las_areas(user):
         return True
 
-    # Se pregunta lo mismo que usa el selector para armar su lista (perfil en
-    # alguna area del grupo). Con area_de, quien tiene perfiles en dos areas
-    # saldria en el desplegable y luego no se podria elegir.
-    return (
-        usuarios_en_areas(areas_hermanas(user)).filter(usuario_id=otro.pk).exists()
-    )
+    # Se pregunta lo mismo que usa el selector para armar su lista
+    # (pertenecer a alguna area del grupo). Con area_de, quien pertenece a dos
+    # areas saldria en el desplegable y luego no se podria elegir.
+    return otro.pk in usuarios_en_areas(areas_hermanas(user))
 
 
 def puede_actuar_sobre_orden(user, orden):
