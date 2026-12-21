@@ -10678,3 +10678,239 @@ form.equipos-catalogo__buscador {
    }
 }
 
+
+
+/* =====================================================================
+   Atencion Tecnica (zona del solicitante del modulo equipos)
+
+   Todo lo de aqui cuelga del prefijo .atencion-tecnica, que solo llevan las
+   pantallas de esta zona. Ninguna regla toca selectores compartidos: lo que
+   se cambie aqui no puede alcanzar a otro modulo.
+
+   Los colores se declaran como variables propias (--at-*) y se voltean en
+   .darkmode junto a ellas, para no depender de que otro bloque recuerde
+   voltearlas.
+   ===================================================================== */
+
+.atencion-tecnica {
+   --at-boton-fondo: #0f766e;
+   --at-boton-texto: #ffffff;
+   --at-boton-fondo-hover: #115e56;
+   --at-boton-borde: #0f766e;
+
+   --at-aviso-fondo: rgba(15, 118, 110, .10);
+   --at-aviso-borde: rgba(15, 118, 110, .45);
+   --at-aviso-texto: #0f766e;
+
+   --at-dato-fijo: #0f766e;
+}
+
+.darkmode .atencion-tecnica {
+   /* El teal oscuro de fondo se lee igual en los dos temas; lo que cambia es
+      el teal cuando va de texto, que sobre el panel oscuro desaparece. */
+   --at-boton-fondo: #14b8a6;
+   --at-boton-texto: #11201f;
+   --at-boton-fondo-hover: #2dd4bf;
+   --at-boton-borde: #14b8a6;
+
+   --at-aviso-fondo: rgba(45, 212, 191, .14);
+   --at-aviso-borde: rgba(45, 212, 191, .45);
+   --at-aviso-texto: #5eead4;
+
+   --at-dato-fijo: #5eead4;
+}
+
+/* El contador del menu. Vive fuera de .atencion-tecnica porque el menu no
+   lleva esa clase; por eso fija sus colores sin variables propias. */
+.atencion-tecnica__contador {
+   background: #0f766e;
+   color: #ffffff;
+   border-radius: 999px;
+   font-size: 1.05rem;
+   font-weight: 600;
+   line-height: 1;
+   margin-left: .5rem;
+   min-width: 1.8rem;
+   padding: .25rem .55rem;
+   text-align: center;
+   display: inline-block;
+}
+
+.darkmode .atencion-tecnica__contador {
+   background: #14b8a6;
+   color: #11201f;
+}
+
+/* ----- Botones ----- */
+
+.atencion-tecnica__boton {
+   align-items: center;
+   background: transparent;
+   border: 1px solid var(--at-boton-borde);
+   border-radius: 6px;
+   color: var(--at-dato-fijo);
+   cursor: pointer;
+   display: inline-flex;
+   font-family: inherit;
+   font-size: 1.25rem;
+   gap: .5rem;
+   justify-content: center;
+   padding: .45rem 1.1rem;
+   text-decoration: none;
+   transition: background .15s ease, color .15s ease;
+   white-space: nowrap;
+}
+
+.atencion-tecnica__boton:hover,
+.atencion-tecnica__boton:focus-visible {
+   background: var(--at-boton-fondo);
+   color: var(--at-boton-texto);
+}
+
+.atencion-tecnica__boton--principal {
+   background: var(--at-boton-fondo);
+   color: var(--at-boton-texto);
+   font-size: 1.35rem;
+   padding: .7rem 1.6rem;
+}
+
+.atencion-tecnica__boton--principal:hover,
+.atencion-tecnica__boton--principal:focus-visible {
+   background: var(--at-boton-fondo-hover);
+   color: var(--at-boton-texto);
+}
+
+.atencion-tecnica__acciones {
+   display: flex;
+   justify-content: flex-end;
+   margin-top: 1.6rem;
+}
+
+/* ----- Tabla ----- */
+
+.atencion-tecnica__tabla-contenedor {
+   overflow-x: auto;
+   width: 100%;
+}
+
+/* table-layout: fixed para que los encabezados queden sobre su columna y no
+   se desplacen segun el largo del nombre del equipo, que es lo que descuadra
+   la lista hoy. */
+.atencion-tecnica__tabla {
+   border-collapse: collapse;
+   table-layout: fixed;
+   width: 100%;
+}
+
+.atencion-tecnica__tabla thead th {
+   border-bottom: 1px solid var(--eq-borde-campo);
+   padding: .8rem 1rem;
+   text-align: left;
+   vertical-align: middle;
+}
+
+.atencion-tecnica__tabla tbody td {
+   border-bottom: 1px solid var(--eq-borde-campo);
+   overflow: hidden;
+   padding: .8rem 1rem;
+   text-align: left;
+   text-overflow: ellipsis;
+   vertical-align: middle;
+   white-space: nowrap;
+}
+
+/* La columna de la accion se alinea a la derecha y no se encoge: el boton
+   lleva texto largo y partido en dos lineas no se lee. */
+.atencion-tecnica__tabla th.atencion-tecnica__col-accion,
+.atencion-tecnica__tabla td.atencion-tecnica__col-accion {
+   text-align: right;
+   width: 20rem;
+}
+
+.atencion-tecnica__tabla tbody tr:hover {
+   background: var(--colorTablaHover);
+}
+
+/* ----- Formulario ----- */
+
+.atencion-tecnica__formulario {
+   display: flex;
+   flex-direction: column;
+   gap: 1.6rem;
+}
+
+.atencion-tecnica__grupo {
+   border: 1px solid var(--eq-borde-campo);
+   border-radius: 8px;
+   margin: 0;
+   padding: 1.2rem 1.6rem 1.6rem;
+}
+
+.atencion-tecnica__grupo-titulo {
+   font-size: 1.25rem;
+   font-weight: 600;
+   letter-spacing: .04em;
+   padding: 0 .6rem;
+   text-transform: uppercase;
+}
+
+/* Dos columnas en pantalla ancha, una sola en el telefono. La descripcion de
+   la falla ocupa el ancho completo porque es lo que mas se escribe. */
+.atencion-tecnica__campos {
+   display: grid;
+   gap: 1.2rem 1.6rem;
+   grid-template-columns: repeat(auto-fit, minmax(24rem, 1fr));
+}
+
+.atencion-tecnica__campo {
+   display: flex;
+   flex-direction: column;
+   gap: .4rem;
+}
+
+.atencion-tecnica__campo label {
+   font-size: 1.2rem;
+   font-weight: 600;
+}
+
+.atencion-tecnica__campo--ancho textarea {
+   min-height: 12rem;
+   width: 100%;
+}
+
+/* El area ya resuelta: no es un campo que se llene, es un dato que se lee. */
+.atencion-tecnica__dato-fijo {
+   color: var(--at-dato-fijo);
+   font-size: 1.3rem;
+   font-weight: 600;
+   margin: 0;
+   padding: .5rem 0;
+}
+
+/* ----- Aviso de encargos a su nombre ----- */
+
+.atencion-tecnica__aviso {
+   background: var(--at-aviso-fondo);
+   border: 1px solid var(--at-aviso-borde);
+   border-radius: 6px;
+   color: var(--at-aviso-texto);
+   font-size: 1.3rem;
+   font-weight: 600;
+   margin: 0 0 1.2rem;
+   padding: .8rem 1.2rem;
+}
+
+@media (max-width: 768px) {
+   .atencion-tecnica__tabla th.atencion-tecnica__col-accion,
+   .atencion-tecnica__tabla td.atencion-tecnica__col-accion {
+      width: auto;
+   }
+
+   .atencion-tecnica__acciones {
+      justify-content: stretch;
+   }
+
+   .atencion-tecnica__boton--principal {
+      width: 100%;
+   }
+}

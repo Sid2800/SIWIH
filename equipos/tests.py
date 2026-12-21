@@ -47,6 +47,7 @@ from .services.area_service import (
     areas_hermanas,
     grupo_de,
 )
+from .templatetags.permisos_equipos import encargos_pendientes
 from .permisos import (
     puede_actuar_sobre_ticket,
     puede_editar_equipos,
@@ -4677,7 +4678,146 @@ class ZonaDelSolicitanteTests(TestCase):
         datos.update(cambios)
         return datos
 
+    def _equipo_electrico_a_mi_cargo(self):
+        """Un equipo cuya categoria enruta a MANTENIMIENTO, el area de uno solo.
+
+        El tipo que arma el ayudante lleva en el nombre la pk de quien lo
+        registra, y ese nombre es unico: hace falta un usuario nuevo cada vez.
+        """
+        registrador = User.objects.create_user(
+            "zz_zona_elec_%s" % Dispositivo.objects.count(), password="x"
+        )
+        equipo = _dispositivo_de_prueba(registrador, categoria="ELECTRICO")
+        self._asignar(equipo, self.empleado_auxiliar)
+        return equipo
+
+    # ---- Lo que no se vuelve a preguntar -------------------------------
+
+    def test_la_ficha_del_equipo_registrado_viene_cargada(self):
+        # El numero esta en el inventario: hacer que quien reporta vaya a
+        # leer la etiqueta pegada al aparato es pedirle que copie un dato que
+        # el sistema ya tiene.
+        self.monitor_critico.inventario_numero_ficha = "F/345398"
+        self.monitor_critico.save(update_fields=["inventario_numero_ficha"])
+
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            initial={"dispositivo": self.monitor_critico.pk},
+        )
+
+        self.assertEqual(formulario.initial["ficha_o_inventario"], "F/345398")
+
+    def test_la_ficha_cargada_no_pisa_lo_que_la_persona_escribio(self):
+        self.monitor_critico.inventario_numero_ficha = "F/345398"
+        self.monitor_critico.save(update_fields=["inventario_numero_ficha"])
+
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            data=self._datos(
+                dispositivo=str(self.monitor_critico.pk),
+                ficha_o_inventario="ESCRITO A MANO",
+            ),
+        )
+
+        self.assertTrue(formulario.is_valid(), formulario.errors)
+        self.assertEqual(
+            formulario.cleaned_data["ficha_o_inventario"], "ESCRITO A MANO"
+        )
+
+    def test_con_un_solo_responsable_en_el_area_viene_marcado(self):
+        electrico = self._equipo_electrico_a_mi_cargo()
+
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar, initial={"dispositivo": electrico.pk}
+        )
+
+        self.assertEqual(
+            formulario.initial["asignado_a"], self.tecnico_mantenimiento.pk
+        )
+
+    def test_con_varios_responsables_no_se_marca_a_ninguno(self):
+        # Biomedico tiene dos. Marcar a uno seria dirigir el encargo a quien
+        # quiza no esta de turno, que es justo lo que el diseno evita.
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            initial={"dispositivo": self.monitor_critico.pk},
+        )
+
+        self.assertIsNone(formulario.initial.get("asignado_a"))
+
+    def test_el_aviso_de_la_rotacion_solo_sale_en_mantenimiento(self):
+        electrico = self._equipo_electrico_a_mi_cargo()
+
+        en_mantenimiento = PedirAyudaForm(
+            usuario=self.auxiliar, initial={"dispositivo": electrico.pk}
+        )
+        en_biomedico = PedirAyudaForm(
+            usuario=self.auxiliar,
+            initial={"dispositivo": self.monitor_critico.pk},
+        )
+
+        self.assertIn(
+            "rotan", en_mantenimiento.fields["asignado_a"].help_text
+        )
+        self.assertEqual(en_biomedico.fields["asignado_a"].help_text, "")
+
+    def test_la_descripcion_de_la_falla_es_obligatoria(self):
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            data=self._datos(dispositivo=str(self.monitor_critico.pk), problema=""),
+        )
+
+        self.assertFalse(formulario.is_valid())
+        self.assertIn("problema", formulario.errors)
+
+    # ---- El aviso de lo que espera a su nombre -------------------------
+
+    def test_el_contador_cuenta_solo_lo_pedido_y_a_su_nombre(self):
+        pedido = crear_ticket(
+            self.auxiliar,
+            dispositivo=self.monitor_critico,
+            asignado_a=self.tecnico_biomedico,
+            problema="No enciende.",
+        )
+        crear_ticket(
+            self.auxiliar,
+            dispositivo=self.monitor_critico,
+            asignado_a=self.otro_biomedico,
+            problema="Tampoco enciende.",
+        )
+
+        self.assertEqual(encargos_pendientes(self.tecnico_biomedico), 1)
+
+        aceptar_ticket(
+            pedido, self.tecnico_biomedico, criticidad=CriticidadDispositivo.ALTA
+        )
+
+        # Aceptado ya esta en manos de alguien: seguir avisando seria ruido.
+        self.assertEqual(encargos_pendientes(self.tecnico_biomedico), 0)
+
+    def test_quien_no_atiende_encargos_no_consulta_la_base(self):
+        self.assertEqual(encargos_pendientes(self.auxiliar), 0)
+        self.assertEqual(encargos_pendientes(AnonymousUser()), 0)
+
     # ---- Mis equipos ---------------------------------------------------
+
+    def test_mis_equipos_pagina_de_a_diez(self):
+        for _ in range(11):
+            self._asignar(
+                _dispositivo_de_prueba(
+                    User.objects.create_user("zz_pag_%s" % _, password="x")
+                ),
+                self.empleado_auxiliar,
+            )
+
+        self.client.force_login(self.auxiliar)
+        respuesta = self.client.get(reverse("mis_equipos_equipos"))
+
+        self.assertEqual(len(respuesta.context["equipos"]), 10)
+        self.assertTrue(respuesta.context["page_obj"].has_next())
+
+        segunda = self.client.get(reverse("mis_equipos_equipos"), {"page": 2})
+        self.assertEqual(segunda.context["page_obj"].number, 2)
 
     def test_mis_equipos_solo_muestra_los_que_tengo_a_cargo(self):
         self.client.force_login(self.auxiliar)
