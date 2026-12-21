@@ -4855,6 +4855,41 @@ class ZonaDelSolicitanteTests(TestCase):
             "personas",
         )
 
+    def test_un_area_sin_personal_lo_dice_en_vez_de_callarse(self):
+        """El desplegable vacio es un callejon sin salida sin explicacion.
+
+        Quien reporta cree que hizo algo mal y vuelve al telefono, que es
+        justo lo que esta zona existe para evitar. Se nombra el area y se
+        dice a donde ir, igual que con la categoria sin area responsable.
+        """
+        from usuario.models import PerfilUnidad
+
+        PerfilUnidad.objects.filter(
+            servicio_unidad=self.u_biomedico
+        ).delete()
+
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            data=self._datos(
+                dispositivo=str(self.monitor_critico.pk), asignado_a=""
+            ),
+        )
+
+        self.assertTrue(formulario.area_sin_personal)
+        self.assertFalse(formulario.is_valid())
+        self.assertIn(
+            "BIOMEDICO",
+            " ".join(formulario.errors["__all__"]),
+        )
+
+    def test_con_personal_en_el_area_no_sale_ese_aviso(self):
+        formulario = PedirAyudaForm(
+            usuario=self.auxiliar,
+            initial={"dispositivo": self.monitor_critico.pk},
+        )
+
+        self.assertFalse(formulario.area_sin_personal)
+
     # ---- El aviso de lo que espera a su nombre -------------------------
 
     def test_el_contador_cuenta_solo_lo_pedido_y_a_su_nombre(self):

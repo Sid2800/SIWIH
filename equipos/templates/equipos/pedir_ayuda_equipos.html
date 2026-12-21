@@ -96,7 +96,17 @@
                 {% endif %}
 
                 <div class="atencion-tecnica__campo">
-                    {% if formulario.responsable_unico %}
+                    {% if formulario.area_sin_personal %}
+                        {% comment %}
+                        Nadie tiene perfil en el area. Un desplegable vacio
+                        no dice por que no se puede enviar; esto si.
+                        {% endcomment %}
+                        <label>Le atiende</label>
+                        <p class="atencion-tecnica__aviso atencion-tecnica__aviso--alerta">
+                            <i class="bi bi-exclamation-triangle-fill"></i>
+                            {{ formulario.mensaje_area_sin_personal }}
+                        </p>
+                    {% elif formulario.responsable_unico %}
                         {% comment %}
                         El area tiene una sola persona: no hay nada que
                         elegir. Se escribe su nombre como dato y el campo

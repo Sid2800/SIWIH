@@ -2528,8 +2528,17 @@ class PedirAyudaForm(forms.Form):
         dirigir el encargo a otra.
         """
         self.responsable_unico = None
+        self.area_sin_personal = False
 
         candidatos = list(self.fields["asignado_a"].queryset[:2])
+
+        if not candidatos:
+            # Nadie tiene perfil en el area. Sin esto, la pantalla ofrece un
+            # desplegable vacio que no se puede enviar y no dice por que:
+            # quien reporta cree que hizo algo mal y vuelve al telefono, que
+            # es justo lo que esta zona existe para evitar.
+            self.area_sin_personal = True
+            return
 
         if len(candidatos) != 1:
             return
@@ -2625,7 +2634,27 @@ class PedirAyudaForm(forms.Form):
                 MENSAJE_CATEGORIA_SIN_AREA,
             )
 
+        if self.area_sin_personal:
+            self.add_error(None, self.mensaje_area_sin_personal())
+
         return datos
+
+    def mensaje_area_sin_personal(self):
+        """Lo que se le dice a quien no puede elegir porque no hay a quien.
+
+        Se nombra el area y se dice a donde ir, porque culpar a quien pide de
+        no elegir a nadie seria pedirle que arregle algo que no esta en su
+        mano. Misma regla que la categoria sin area responsable.
+        """
+        area = self.area_destino_efectiva
+
+        return (
+            "El área %s todavía no tiene personal registrado en el sistema, "
+            "así que no hay a quién dirigir la solicitud. Avise al "
+            "administrador del sistema para que le asigne el perfil de esa "
+            "área a su personal."
+            % (area.nombre_unidad if area else "que atiende este equipo")
+        )
 
 
 def _nombre_de_equipo(dispositivo):

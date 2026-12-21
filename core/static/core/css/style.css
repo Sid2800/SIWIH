@@ -10932,3 +10932,12 @@ form.equipos-catalogo__buscador {
 .atencion-tecnica .select2-container .select2-selection__arrow {
    height: 3.6rem;
 }
+
+/* El aviso cuando no se puede seguir. Reusa los tonos de alerta que el
+   modulo ya tiene, en vez de inventar un rojo propio. */
+.atencion-tecnica__aviso--alerta {
+   background: var(--eq-aviso-fondo);
+   border-color: var(--eq-aviso-borde);
+   color: var(--eq-aviso-texto);
+   font-weight: 500;
+}
