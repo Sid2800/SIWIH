@@ -38,7 +38,7 @@ from equipos.models import (
     TipoMovimientoTicket,
 )
 from equipos.permisos import (
-    areas_visibles,
+    areas_de_encargos,
     puede_actuar_sobre_ticket,
     puede_atender_tickets,
 )
@@ -399,17 +399,15 @@ def cola_de(user):
             "sin_clasificar": TicketMantenimiento.objects.none(),
         }
 
-    areas = areas_visibles(user)
-
-    visibles = TicketMantenimiento.objects.filter(estado=EstadoTicket.PEDIDO)
-
-    if areas is not None:
-        # Quien ve todas las areas no lleva filtro. No se escribe como un
-        # `Q()` vacio dentro del OR porque Django lo absorbe: `Q(x) | Q()` se
-        # reduce a `Q(x)`, y el que lo ve todo acabaria viendo solo lo suyo.
-        visibles = visibles.filter(
-            Q(asignado_a=user) | Q(area_destino__nombre_unidad__in=areas)
-        )
+    # Nadie se salta el area, asi que el filtro va siempre. Entra ademas lo
+    # que esta a su nombre: un encargo puede acabar dirigido a alguien de
+    # otra area tras una reasignacion, y entonces la persona que lo tiene que
+    # atender debe seguir viendolo.
+    visibles = TicketMantenimiento.objects.filter(
+        Q(asignado_a=user)
+        | Q(area_destino__nombre_unidad__in=areas_de_encargos(user)),
+        estado=EstadoTicket.PEDIDO,
+    )
 
     visibles = (
         visibles.select_related(

@@ -130,7 +130,7 @@ def panel_mantenimiento(request):
     # Antes de leer nada: lo que no se hizo ayer pasa a hoy, y la lista de
     # atrasadas se arma ya con las fechas puestas al dia.
     arrastrar_pendientes(hoy)
-    # None es "sin filtro" (quien ve todas las areas); () es una cola vacia.
+    # Siempre las suyas: nadie ve el panel de otra area.
     areas = areas_visibles(request.user)
     atrasadas = visitas_atrasadas(areas=areas)
 

@@ -18,11 +18,6 @@ from usuario.permisos import verificar_permisos_usuario
 
 from .services.area_service import areas_del_usuario, usuarios_en_areas
 
-# Quien ve el trabajo de todas las areas. El area no concede permisos: esto
-# no abre el modulo a nadie, solo dice a quien no se le acota la cola.
-ROLES_QUE_VEN_TODAS_LAS_AREAS = ["admin"]
-
-
 def _tiene(user, roles, unidades):
     # verificar_permisos_usuario ya resuelve superusuario y alcance GLOBAL:
     # un admin o un directivo global pasan sin pertenecer a EQ, mientras que
@@ -106,8 +101,21 @@ def puede_usar_formularios_equipos(user):
     )
 
 
+# Quien supervisa el inventario de las tres areas. El area no concede
+# permisos: esto no abre el modulo a nadie, solo dice a quien no se le acota
+# el inventario. No alcanza a los encargos: ver `areas_de_encargos`.
+ROLES_QUE_VEN_TODAS_LAS_AREAS = ["admin"]
+
+
 def puede_ver_todas_las_areas(user):
-    """Superusuario y rol admin ven y operan el trabajo de cualquier area."""
+    """Superusuario y rol admin supervisan el inventario de cualquier area.
+
+    Es el permiso del inventario y del mantenimiento programado, no el de los
+    encargos. Existe sobre todo por el equipo sin area: nadie mas puede
+    programarlo, y sin esta salida un aparato al que nadie clasifico se
+    queda sin mantenimiento para siempre, que es peor que el riesgo de que
+    alguien vea de mas.
+    """
     return _tiene(
         user,
         ROLES_QUE_VEN_TODAS_LAS_AREAS,
@@ -116,20 +124,11 @@ def puede_ver_todas_las_areas(user):
 
 
 def areas_visibles(user):
-    """Areas cuyo trabajo puede ver el usuario; None si puede ver todas.
-
-    Las tres areas estan separadas: soporte tecnologico no ve los encargos ni
-    los equipos de biomedico ni los de mantenimiento, y a la inversa. Cada
-    quien recibe aqui su propia area y nada mas, de modo que el aislamiento
-    sale de un solo sitio y no de que cada vista se acuerde de filtrar.
-
-    La excepcion es quien ve todas las areas -superusuario y rol admin-, que
-    no es un departamento sino quien supervisa a los tres: sin esa salida
-    nadie podria sacar un reporte del conjunto.
+    """Areas cuyo inventario puede ver el usuario; None si puede ver todas.
 
     None y () significan cosas opuestas a proposito: None es "sin filtro" y
     solo lo recibe quien ve todas las areas, mientras que () es "ninguna" y es
-    lo que recibe quien no tiene area, para que vea una cola vacia.
+    lo que recibe quien no tiene area.
     """
     if puede_ver_todas_las_areas(user):
         return None
@@ -137,14 +136,35 @@ def areas_visibles(user):
     return areas_del_usuario(user)
 
 
+def areas_de_encargos(user):
+    """Areas cuyos encargos puede ver el usuario. La suya, y solo la suya.
+
+    Aqui no hay excepcion ninguna, tampoco para el superusuario: lo que a un
+    area le solicitan es asunto de esa area. Mientras la hubo, la unica
+    cuenta desde la que se administra el sistema veia la cola de las tres y
+    el aislamiento no se podia comprobar desde ninguna parte.
+
+    Va aparte de `areas_visibles` y no la reemplaza porque las dos preguntas
+    son distintas. El inventario conserva su salida para el supervisor por un
+    motivo concreto -el equipo sin area, que si no no lo programa nadie- y
+    ese motivo no se da en los encargos: un encargo siempre nace con area,
+    asi que ninguno puede quedar sin dueno por no tenerla.
+
+    Devuelve siempre una tupla, nunca None. Que no exista un valor que
+    signifique "sin filtro" es lo que impide que un llamador se olvide.
+    """
+    return areas_del_usuario(user)
+
+
 def _area_es_de_su_grupo(user, area):
     """Decide si un equipo de esa area es trabajo del usuario.
 
-    Es la unica comparacion de area contra grupo: la visita, el plan y el
+    Es la unica comparacion de area contra area: la visita, el plan y el
     equipo la usan, para que no haya tres versiones de la misma regla. Un
     equipo sin area no es de nadie, y por eso solo lo toca quien ve todas las
     areas. Si no se tratara asi, el equipo sin area seria el hueco por donde
-    cualquiera opera sobre cualquier cosa.
+    cualquiera opera sobre cualquier cosa; y si nadie pudiera tocarlo, seria
+    un aparato sin mantenimiento posible.
     """
     areas = areas_visibles(user)
 
@@ -155,12 +175,12 @@ def _area_es_de_su_grupo(user, area):
 
 
 def puede_actuar_sobre_visita(user, visita):
-    """Mover, realizar u omitir una visita: solo las de su grupo de areas."""
+    """Mover, realizar u omitir una visita: solo las de su area."""
     return _area_es_de_su_grupo(user, visita.plan.dispositivo.area)
 
 
 def puede_actuar_sobre_plan(user, plan):
-    """Activar, desactivar o corregir un plan: solo los de su grupo de areas.
+    """Activar, desactivar o corregir un plan: solo los de su area.
 
     Tocar el plan reescribe todas las visitas futuras del equipo, asi que es
     actuar sobre ellas en bloque.
@@ -169,23 +189,23 @@ def puede_actuar_sobre_plan(user, plan):
 
 
 def puede_actuar_sobre_dispositivo(user, dispositivo):
-    """Programar el mantenimiento de un equipo: solo los de su grupo de areas."""
+    """Programar el mantenimiento de un equipo: solo los de su area."""
     return _area_es_de_su_grupo(user, dispositivo.area)
 
 
 def puede_ver_calendario_de(user, otro):
-    """El calendario de otra persona: de su grupo de areas, o cualquiera si ve todas."""
+    """El calendario de otra persona: solo si es de su area."""
     if otro.pk == user.pk or puede_ver_todas_las_areas(user):
         return True
 
     # Se pregunta lo mismo que usa el selector para armar su lista
-    # (pertenecer a alguna area del grupo). Con area_de, quien pertenece a dos
-    # areas saldria en el desplegable y luego no se podria elegir.
+    # (pertenecer al area). Con area_de, quien pertenece a dos areas saldria
+    # en el desplegable y luego no se podria elegir.
     return otro.pk in usuarios_en_areas(areas_del_usuario(user))
 
 
 def puede_actuar_sobre_orden(user, orden):
-    """Abrir o tocar una orden: la de su grupo de areas, o la que abrio.
+    """Abrir o tocar una orden: la de su area, o la que abrio.
 
     Es la misma regla con que el listado decide que ordenes mostrar, para que
     nadie reciba un 403 sobre una orden que ve en su propia lista. La orden
@@ -228,17 +248,17 @@ def puede_atender_tickets(user):
 
 
 def puede_actuar_sobre_ticket(user, ticket):
-    """Aceptar o trabajar un ticket: el asignado, o quien ve todas las areas.
+    """Aceptar o trabajar un ticket: solo la persona a la que se le encargo.
 
-    Quien lo pidio eligio a una persona; que otro del area lo acepte seria
-    quitarle el encargo en silencio. Para eso esta la reasignacion. El
-    anonimo se descarta antes de comparar ids: su pk es None y no debe poder
-    igualar a nadie.
+    Quien lo pidio eligio a una persona; que otro lo acepte seria quitarle el
+    encargo en silencio. Para eso esta la reasignacion, que deja linea en la
+    bitacora. El anonimo se descarta antes de comparar ids: su pk es None y
+    no debe poder igualar a nadie.
     """
     if not user or not user.is_authenticated:
         return False
 
-    return ticket.asignado_a_id == user.pk or puede_ver_todas_las_areas(user)
+    return ticket.asignado_a_id == user.pk
 
 
 def puede_ver_el_ticket(user, ticket):
@@ -260,7 +280,7 @@ def puede_ver_el_ticket(user, ticket):
 
 
 def puede_reasignar_ticket(user, ticket):
-    """Pasar el ticket a otra persona: cualquiera del area destino o sus hermanas.
+    """Pasar el ticket a otra persona: cualquiera del area destino.
 
     Es la valvula del diseno: el solicitante elige a quien le pide ayuda, pero
     en mantenimiento rotan y la persona elegida puede no estar. Si solo el
@@ -271,4 +291,6 @@ def puede_reasignar_ticket(user, ticket):
     if not user or not user.is_authenticated:
         return False
 
-    return _area_es_de_su_grupo(user, ticket.area_destino)
+    area = ticket.area_destino
+
+    return area is not None and area.nombre_unidad in areas_de_encargos(user)

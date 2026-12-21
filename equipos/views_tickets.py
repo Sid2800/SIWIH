@@ -20,9 +20,10 @@
 # tres: es del solicitante, y que la solicitud sea suya lo comprueba el
 # servicio.
 #
-# El reporte por periodo es de quien atiende y solo cuenta lo de su grupo de
-# areas: `areas_visibles` es la unica nocion de visibilidad, la misma de la
-# cola, y se aplica en el servicio ademas de cualquier area que pida el filtro.
+# El reporte por periodo es de quien atiende y solo cuenta lo de su area:
+# `areas_de_encargos` es la unica nocion de visibilidad de los encargos, la
+# misma de la cola, y se aplica en el servicio ademas de cualquier area que
+# pida el filtro. Nadie se la salta, superusuario incluido.
 #
 # El papel y el telefono entran por el lado de quien atiende: quien digita no
 # es el solicitante, asi que la pantalla pide `exige_atender_tickets`.
@@ -52,7 +53,7 @@ from .forms import (
 )
 from .models import CriticidadDispositivo, EstadoTicket, TicketMantenimiento
 from .permisos import (
-    areas_visibles,
+    areas_de_encargos,
     puede_actuar_sobre_ticket,
     puede_editar_equipos,
     puede_reasignar_ticket,
@@ -634,12 +635,10 @@ def reporte_tickets(request):
     desde = _fecha_o_none(request.GET.get("desde")) or hoy.replace(month=1, day=1)
     hasta = _fecha_o_none(request.GET.get("hasta")) or hoy
 
-    visibles = areas_visibles(request.user)
-    areas = Unidad.objects.filter(
-        nombre_unidad__in=AREAS_DE_MANTENIMIENTO
-    )
-    if visibles is not None:
-        areas = areas.filter(nombre_unidad__in=visibles)
+    # El selector de area solo ofrece la suya: un reporte del area de otro no
+    # se puede pedir ni por error ni escribiendo el id en la direccion.
+    visibles = areas_de_encargos(request.user)
+    areas = Unidad.objects.filter(nombre_unidad__in=visibles)
 
     area = areas.filter(pk=_entero_o_none(request.GET.get("area"))).first()
     criticidad = _entero_o_none(request.GET.get("criticidad"))

@@ -4463,9 +4463,15 @@ class TicketMantenimientoTests(TestCase):
         self.assertFalse(puede_actuar_sobre_ticket(self.otro_tecnico, ticket))
         self.assertFalse(puede_actuar_sobre_ticket(self.auxiliar, ticket))
 
-    def test_quien_ve_todas_las_areas_actua_sobre_cualquier_ticket(self):
+    def test_ni_el_administrador_actua_sobre_un_ticket_ajeno(self):
+        """Los encargos no tienen excepcion: solo actua la persona asignada.
+
+        El inventario si conserva la salida del supervisor -por el equipo sin
+        area, que si no no lo programa nadie-, pero aqui no hace falta:
+        un encargo siempre nace con area y con persona.
+        """
         ticket = self._ticket_de_prueba(asignado_a=self.tecnico_asignado)
-        self.assertTrue(puede_actuar_sobre_ticket(self.administrador, ticket))
+        self.assertFalse(puede_actuar_sobre_ticket(self.administrador, ticket))
 
     def test_un_anonimo_no_actua_ni_reasigna(self):
         # Un anonimo tiene pk None: ningun cruce de ids debe igualarlo a nadie.
@@ -4543,15 +4549,26 @@ class TicketMantenimientoTests(TestCase):
         )
         self.assertEqual(respuesta.status_code, 403)
 
-    def test_el_decorador_deja_pasar_al_del_area_y_al_asignado(self):
+    def test_el_decorador_solo_deja_pasar_a_la_persona_asignada(self):
+        """El candado de actuar es el mas estrecho: ni el companero ni el admin.
+
+        Que el companero no pase no lo deja fuera del encargo: tiene su
+        propio candado, el de reasignar, que es un derecho de otro tamano.
+        """
         from .decorators import exige_pertenencia_al_ticket
 
         ticket = self._ticket_de_prueba(asignado_a=self.tecnico_asignado)
         vista = self._vista_con_el_candado(exige_pertenencia_al_ticket)
-        for usuario in (self.tecnico_asignado, self.administrador):
-            self.assertEqual(
-                vista(self._peticion_de(usuario), ticket_id=ticket.pk), "paso"
-            )
+
+        self.assertEqual(
+            vista(self._peticion_de(self.tecnico_asignado), ticket_id=ticket.pk),
+            "paso",
+        )
+        for usuario in (self.otro_tecnico, self.administrador):
+            with self.subTest(usuario=usuario.username):
+                self.assertNotEqual(
+                    vista(self._peticion_de(usuario), ticket_id=ticket.pk), "paso"
+                )
 
     def test_el_candado_de_actuar_no_deja_pasar_a_quien_solo_puede_reasignar(self):
         # Actuar (aceptar) y reasignar son derechos de distinto tamano. Si un
@@ -5759,9 +5776,12 @@ class ZonaDelSolicitanteTests(TestCase):
         self.assertIn(mio.pk, vistos)
         self.assertNotIn(ajeno.pk, vistos)
 
-    def test_quien_ve_todas_las_areas_ve_la_cola_entera(self):
-        # El filtro por area no se escribe como un Q vacio dentro del OR:
-        # Django lo absorberia y el que lo ve todo veria solo lo suyo.
+    def test_ni_el_superusuario_ve_la_cola_de_otra_area(self):
+        """La cola no tiene excepcion: lo que a un area le solicitan es suyo.
+
+        Se comprueba con un superusuario a proposito, que es la cuenta desde
+        la que se administra el sistema y la que antes veia las tres colas.
+        """
         de_otra_area = self._pedir(CriticidadDispositivo.ALTA, area=self.u_soporte)
         TicketMantenimiento.objects.filter(pk=de_otra_area.pk).update(
             asignado_a=self.tecnico_soporte
@@ -5770,7 +5790,7 @@ class ZonaDelSolicitanteTests(TestCase):
 
         cola = cola_de(administrador)
 
-        self.assertIn(
+        self.assertNotIn(
             de_otra_area.pk, {ticket.pk for ticket in cola["del_area"]}
         )
 
@@ -7426,8 +7446,16 @@ class ReporteTicketsTests(TestCase):
         self.assertIsNone(contexto["area_elegida"])
         self.assertNotIn(self.u_soporte, list(contexto["areas"]))
 
-    def test_quien_ve_todas_las_areas_cuenta_todas(self):
-        self.assertEqual(self._pedir(self.admin).context["resumen"]["total"], 7)
+    def test_el_reporte_solo_cuenta_lo_del_area_de_quien_lo_pide(self):
+        """Tampoco el reporte tiene excepcion: cada area cuenta lo suyo."""
+        respuesta = self._pedir(self.admin)
+        total = respuesta.context["resumen"]["total"]
+
+        self.assertLess(total, 7)
+        areas = {
+            fila["nombre"] for fila in respuesta.context["resumen"]["por_area"]
+        }
+        self.assertLessEqual(len(areas), 1)
 
     def test_la_vista_muestra_cero_en_un_periodo_vacio(self):
         # Un periodo sin encargos se dice en cero: es una respuesta, no un

@@ -50,11 +50,14 @@ def _filtrar(desde, hasta, area, criticidad, estado, visibles):
     """Los encargos que entran al reporte; todos los cortes comparten esto.
 
     Los desgloses y la serie por periodo pasan por aqui, de modo que no pueden
-    discrepar en el total del mismo periodo. `visibles` es lo que devuelve
-    `areas_visibles`: None es "sin limite" y una lista, aunque sea vacia, es
-    un limite; por eso se compara con None y no se pregunta por su valor de
-    verdad. Se aplica ademas del filtro por area, no en su lugar: pedir el
-    area de otro da cero y no la suya.
+    discrepar en el total del mismo periodo. `visibles` son las areas que puede
+    ver quien pide el reporte. None es "sin limite" y una lista, aunque sea
+    vacia, es un limite; por eso se compara con None y no se pregunta por su
+    valor de verdad. Ninguna pantalla pasa None -`areas_visibles` ya no
+    exime a nadie-, pero se conserva para quien llame al servicio desde un
+    comando o una prueba y quiera el total del hospital. Se aplica ademas del
+    filtro por area, no en su lugar: pedir el area de otro da cero y no la
+    suya.
     """
     tickets = TicketMantenimiento.objects.all()
 
