@@ -71,10 +71,11 @@ from .services.calendario_service import (
     visitas_atrasadas,
 )
 from .services.ticket_service import sincronizar_con_la_orden
-from .view_helpers import registrar_errores_vista
-
-# Cuantas ordenes se listan por pagina.
-ORDENES_POR_PAGINA = 20
+from .view_helpers import (
+    contexto_de_pagina,
+    registrar_errores_vista,
+    tamano_de_pagina,
+)
 
 # Dias que el panel mira hacia adelante. Dos semanas es lo que se planifica de
 # verdad: mas alla es una lista que nadie usa para decidir la semana.
@@ -675,7 +676,7 @@ def listado_ordenes(request):
     if clase.isdigit():
         ordenes = ordenes.filter(clase=int(clase))
 
-    pagina = Paginator(ordenes, ORDENES_POR_PAGINA).get_page(
+    pagina = Paginator(ordenes, tamano_de_pagina(request)).get_page(
         request.GET.get("pagina")
     )
 
@@ -691,6 +692,7 @@ def listado_ordenes(request):
             "clase": clase,
             "estados": EstadoOrdenTrabajo.choices,
             "clases": ClaseMantenimiento.choices,
+            **contexto_de_pagina(request),
         },
     )
 

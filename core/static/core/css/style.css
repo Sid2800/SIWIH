@@ -10627,6 +10627,31 @@ form.equipos-catalogo__buscador {
    tener dos sitios donde corregir el mismo tono.
    ===================================================================== */
 
+/* ----- Selector de filas por pagina ----- */
+.equipos-listado__por-pagina {
+   align-items: center;
+   display: flex;
+   flex-wrap: wrap;
+   gap: .8rem;
+}
+
+.equipos-listado__por-pagina label {
+   color: var(--gris-texto);
+   font-size: 1.3rem;
+   white-space: nowrap;
+}
+
+.equipos-listado__por-pagina .formularioCampo-select {
+   min-width: 8rem;
+   width: auto;
+}
+
+/* Con JavaScript el propio cambio del selector lo aplica y el boton sobra.
+   La clase la pone porPagina.js; sin el, el boton se queda y funciona. */
+.equipos-por-pagina-auto .equipos-listado__por-pagina-boton {
+   display: none;
+}
+
 /* El filtro de ordenes tiene tres campos, no cinco. */
 .equipos-listado__filtros--tres {
    grid-template-columns: repeat(3, minmax(16rem, 1fr));

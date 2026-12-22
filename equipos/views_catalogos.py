@@ -34,7 +34,11 @@ from .decorators import (
     exige_catalogo_equipos_json,
     exige_ver_equipos,
 )
-from .view_helpers import registrar_errores_vista
+from .view_helpers import (
+    contexto_de_pagina,
+    registrar_errores_vista,
+    tamano_de_pagina,
+)
 
 
 # =====================================================================
@@ -59,9 +63,6 @@ def _parametro_modelo(request, nombre, modelo):
         return None
 
     return modelo.objects.filter(pk=int(valor)).first()
-
-
-TIPOS_POR_PAGINA = 10
 
 
 def _url_catalogo(tipo=None, marca=None, editar_tipo=None, request=None):
@@ -137,7 +138,7 @@ def _filtrar_tipos(request):
     # COUNT del paginador: sobre el catalogo entero, para saber cuantas
     # paginas hay, se acababa recorriendo un cruce de tres tablas cuando basta
     # contar filas de una.
-    paginador = Paginator(tipos.values_list("pk", flat=True), TIPOS_POR_PAGINA)
+    paginador = Paginator(tipos.values_list("pk", flat=True), tamano_de_pagina(request))
     pagina = paginador.get_page(request.GET.get("pagina"))
 
     filas = (
@@ -284,6 +285,7 @@ def catalogo_marcas_modelos(request):
         ),
     }
     contexto.update(_filtrar_tipos(request))
+    contexto.update(contexto_de_pagina(request))
 
     # El navegador puede pedir solo los trozos que cambian. Filtrar la lista o
     # elegir un tipo no toca el formulario de alta de arriba, y recargar la

@@ -116,6 +116,11 @@
         </table>
     </div>
 
+    <footer class="equipos-listado__pie">
+        <span>{{ pagina.paginator.count }} orden{{ pagina.paginator.count|pluralize:"es" }}</span>
+        {% include "equipos/partials/_por_pagina_equipos.html" %}
+    </footer>
+
     {% if pagina.has_other_pages %}
         <nav class="equipos-listado__paginacion" aria-label="Páginas de órdenes">
             {% if pagina.has_previous %}
@@ -133,3 +138,7 @@
     {% endif %}
 </div>
 {% endblock content %}
+
+{% block extra_js %}
+<script src="{% static 'core/scripts/equipos/porPagina.js' %}"></script>
+{% endblock extra_js %}

@@ -281,6 +281,8 @@
             <span>Mostrando 0 equipos</span>
         {% endif %}
 
+        {% include "equipos/partials/_por_pagina_equipos.html" %}
+
         {% if page_obj.has_other_pages %}
             <div class="equipos-listado__paginacion">
                 {% if page_obj.has_previous %}
@@ -311,4 +313,5 @@
 {% endblock content %}
 {% block extra_js %}
 <script src="{% static 'core/scripts/equipos/listadoEquipos.js' %}"></script>
+<script src="{% static 'core/scripts/equipos/porPagina.js' %}"></script>
 {% endblock extra_js %}

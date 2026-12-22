@@ -37,6 +37,8 @@ from .services.garantia_service import calcular_estado_garantia
 from .services.ticket_service import enlazar_equipo_al_ticket
 from .views_tickets import TICKET_PENDIENTE
 from .view_helpers import (
+    contexto_de_pagina,
+    tamano_de_pagina,
     _obtener_asignacion_actual,
     _obtener_baja_dispositivo,
     _obtener_contexto_imagenes_dispositivo,
@@ -508,7 +510,7 @@ def listado_dispositivos(request):
 
 
     dispositivos = _ordenar_dispositivos(dispositivos)
-    paginador = Paginator(dispositivos, 10)
+    paginador = Paginator(dispositivos, tamano_de_pagina(request))
     page_obj = paginador.get_page(request.GET.get("page"))
     _preparar_dispositivos_para_tabla(page_obj.object_list)
 
@@ -554,6 +556,7 @@ def listado_dispositivos(request):
                 "nombre"
             ),
             "area_choices": _areas_para_filtro(),
+            **contexto_de_pagina(request, parametro_pagina="page"),
         },
     )
 

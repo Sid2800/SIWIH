@@ -80,11 +80,11 @@ from .services.ticket_service import (
     retirar_ticket,
     turno_de,
 )
-from .view_helpers import registrar_errores_vista
-
-
-# De a diez, como las demas listas del sistema.
-EQUIPOS_POR_PAGINA = 10
+from .view_helpers import (
+    contexto_de_pagina,
+    registrar_errores_vista,
+    tamano_de_pagina,
+)
 
 
 @exige_pedir_ayuda
@@ -101,7 +101,7 @@ def mis_equipos(request):
     o tres aparatos y nunca vera una segunda pagina, pero el encargado de una
     bodega responde por decenas, y una lista de cien filas no es una lista.
     """
-    paginador = Paginator(equipos_a_cargo_de(request.user), EQUIPOS_POR_PAGINA)
+    paginador = Paginator(equipos_a_cargo_de(request.user), tamano_de_pagina(request))
     pagina = paginador.get_page(request.GET.get("page"))
 
     # Se marca el equipo que ya tiene solicitud en pie para que no se pida
@@ -124,6 +124,7 @@ def mis_equipos(request):
                 on_ends=1,
             ),
             "total_equipos": paginador.count,
+            **contexto_de_pagina(request, parametro_pagina="page"),
         },
     )
 

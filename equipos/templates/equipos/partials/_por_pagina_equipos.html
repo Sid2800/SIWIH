@@ -1,0 +1,22 @@
+{% comment %} Selector de cuantas filas se ven por pagina.
+
+   Los filtros vigentes viajan como campos ocultos: este es un formulario
+   GET aparte del de busqueda, y sin ellos cambiar el tamano de la pagina
+   borraria lo que el usuario acababa de filtrar.
+{% endcomment %}
+<form class="equipos-listado__por-pagina" method="get">
+    {% for clave, valor in parametros_de_pagina %}
+        <input type="hidden" name="{{ clave }}" value="{{ valor }}">
+    {% endfor %}
+    <label for="por_pagina">Filas por página</label>
+    <select id="por_pagina" name="por_pagina" class="formularioCampo-select">
+        {% for tamano in tamanos_de_pagina %}
+            <option value="{{ tamano }}"{% if tamano == por_pagina %} selected{% endif %}>{{ tamano }}</option>
+        {% endfor %}
+    </select>
+    {% comment %} Sin JavaScript el boton es la unica forma de aplicarlo; con
+       el, el propio cambio del selector lo envia y el boton sobra. {% endcomment %}
+    <button type="submit" class="formularioBotones-boton equipos-listado__por-pagina-boton">
+        Aplicar
+    </button>
+</form>

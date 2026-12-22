@@ -20,7 +20,7 @@ from django.db import connection, transaction
 from django.db.models import QuerySet
 from django.db.models import ProtectedError
 from django.db.utils import IntegrityError
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -7683,3 +7683,47 @@ class SolicitudSinEquipoTests(TestCase):
 
         self.assertIn("sin_equipo", de_mantenimiento.fields)
         self.assertNotIn("sin_equipo", de_biomedico.fields)
+
+
+
+from equipos.view_helpers import contexto_de_pagina, tamano_de_pagina
+
+class FilasPorPaginaTests(TestCase):
+    """El selector de cuantas filas se ven, y su techo."""
+
+    def setUp(self):
+        self.peticion = RequestFactory()
+
+    def test_sin_pedir_nada_son_diez(self):
+        self.assertEqual(tamano_de_pagina(self.peticion.get("/")), 10)
+
+    def test_se_respeta_lo_que_el_usuario_elige(self):
+        for tamano in (10, 25, 50, 100):
+            pedido = self.peticion.get("/", {"por_pagina": str(tamano)})
+            self.assertEqual(tamano_de_pagina(pedido), tamano)
+
+    def test_un_numero_inventado_no_abre_el_inventario_entero(self):
+        """El techo no es un min/max: es una lista cerrada.
+
+        Escrito a mano en la barra de direcciones, `por_pagina=99999` pediria
+        a la base todas las filas de una vez.
+        """
+        for inventado in ("99999", "101", "0", "-5", "diez", ""):
+            pedido = self.peticion.get("/", {"por_pagina": inventado})
+            self.assertEqual(tamano_de_pagina(pedido), 10)
+
+    def test_el_selector_conserva_los_filtros(self):
+        """Cambiar el tamano no puede borrar la busqueda recien escrita."""
+        pedido = self.peticion.get(
+            "/", {"q": "impresora", "estado": "1", "pagina": "3", "por_pagina": "25"}
+        )
+        contexto = contexto_de_pagina(pedido)
+
+        self.assertEqual(contexto["por_pagina"], 25)
+        self.assertIn(("q", "impresora"), contexto["parametros_de_pagina"])
+        self.assertIn(("estado", "1"), contexto["parametros_de_pagina"])
+        # Ni la pagina ni el propio tamano se reenvian: al cambiar el tamano
+        # se vuelve a la primera pagina, que es lo que se espera.
+        claves = [clave for clave, _ in contexto["parametros_de_pagina"]]
+        self.assertNotIn("pagina", claves)
+        self.assertNotIn("por_pagina", claves)

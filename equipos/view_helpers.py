@@ -113,3 +113,48 @@ def _obtener_contexto_imagenes_dispositivo(dispositivo_id):
         ),
         "media_server_offline": media_server_offline,
     }
+
+
+# Cuantas filas se muestran por pagina. Diez es lo que cabe en una pantalla
+# sin desplazarse; el resto son para quien busca a ojo en una lista larga y
+# prefiere una pagina sola. Cien es el techo: mas filas que eso no se leen,
+# se buscan, y para eso esta el buscador.
+TAMANOS_DE_PAGINA = (10, 25, 50, 100)
+TAMANO_DE_PAGINA_POR_DEFECTO = 10
+
+
+def tamano_de_pagina(request):
+    """Cuantas filas pidio el usuario, de la lista permitida.
+
+    Se valida contra la lista y no con un min/max: asi un `?por_pagina=99999`
+    escrito a mano no puede pedirle a la base el inventario entero.
+    """
+    pedido = (request.GET.get("por_pagina") or "").strip()
+    if pedido.isdigit() and int(pedido) in TAMANOS_DE_PAGINA:
+        return int(pedido)
+    return TAMANO_DE_PAGINA_POR_DEFECTO
+
+
+def contexto_de_pagina(request, parametro_pagina="pagina"):
+    """Lo que el selector de filas por pagina necesita en la plantilla.
+
+    Incluye los filtros vigentes para que el selector los reenvie: es un
+    formulario GET propio, y sin ellos cambiar el tamano de la pagina
+    borraria la busqueda que el usuario acababa de escribir.
+    """
+    # "parcial" y "form" los pone el catalogo para pedir solo un trozo de la
+    # pagina por AJAX; reenviarlos devolveria un pedazo suelto de HTML.
+    descartados = {
+        "por_pagina", parametro_pagina, "page", "pagina", "parcial", "form",
+    }
+    parametros = [
+        (clave, valor)
+        for clave in request.GET
+        if clave not in descartados
+        for valor in request.GET.getlist(clave)
+    ]
+    return {
+        "por_pagina": tamano_de_pagina(request),
+        "tamanos_de_pagina": TAMANOS_DE_PAGINA,
+        "parametros_de_pagina": parametros,
+    }

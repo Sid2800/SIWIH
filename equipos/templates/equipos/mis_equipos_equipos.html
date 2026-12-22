@@ -98,6 +98,8 @@
 
     {# La paginacion se dibuja igual que en el resto del sistema. #}
     <footer class="equipos-listado__pie">
+        {% include "equipos/partials/_por_pagina_equipos.html" %}
+
         {% if total_equipos %}
             <span>
                 Mostrando {{ page_obj.start_index }} - {{ page_obj.end_index }}
@@ -143,3 +145,7 @@
     </div>
 </div>
 {% endblock content %}
+
+{% block extra_js %}
+<script src="{% static 'core/scripts/equipos/porPagina.js' %}"></script>
+{% endblock extra_js %}

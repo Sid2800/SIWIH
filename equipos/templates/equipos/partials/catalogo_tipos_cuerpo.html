@@ -67,6 +67,8 @@
                        busqueda y los filtros: sin eso, pasar a la pagina 2
                        perdia lo que el usuario acababa de filtrar.
                     {% endcomment %}
+                    {% include "equipos/partials/_por_pagina_equipos.html" %}
+
                     {% if pagina_tipos.paginator.num_pages > 1 %}
                         <nav class="equipos-catalogo__paginacion"
                              aria-label="Páginas de tipos de equipo">
