@@ -2,6 +2,8 @@
 # inventario. Incluye el listado, la busqueda y el detalle.
 
 
+import re
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
@@ -33,7 +35,6 @@ from .permisos import (
 )
 from .services.area_service import (
     AREAS_DE_MANTENIMIENTO,
-    areas_del_usuario,
     unidad_de,
 )
 from .services.calendario_service import crear_plan
@@ -41,6 +42,7 @@ from .services.garantia_service import calcular_estado_garantia
 from .services.ticket_service import enlazar_equipo_al_ticket
 from .views_tickets import TICKET_PENDIENTE
 from .view_helpers import (
+    acotar_al_area,
     contexto_de_pagina,
     tamano_de_pagina,
     _obtener_asignacion_actual,
@@ -269,6 +271,7 @@ def registrar_dispositivo(request):
         # rollback; se restablece para que el formulario siga siendo de alta.
         if dispositivo is not None:
             dispositivo.pk = None
+            dispositivo.codigo = None
             dispositivo._state.adding = True
 
     return render(
@@ -400,25 +403,6 @@ def _areas_para_filtro():
     ).order_by("nombre_unidad")
 
 
-def _acotar_al_area(dispositivos, user):
-    """Deja solo los equipos del area del usuario, y los que no tienen area.
-
-    El inventario se veia entero desde cualquier cuenta: quien es de Soporte
-    Tecnologico tenia delante los rayos X de Biomedico y las lavadoras de
-    Mantenimiento. El area de un equipo sale de la categoria de su tipo, asi
-    que la regla ya estaba escrita; lo que faltaba era aplicarla aqui.
-
-    El equipo sin area lo ve todo el mundo a proposito. No es de nadie, y si
-    solo lo viera su area -que no tiene- no lo veria nadie: se quedaria
-    invisible para siempre y sin forma de clasificarlo. Verlo es justo lo que
-    permite arreglarlo.
-    """
-    areas = areas_del_usuario(user)
-    return dispositivos.filter(
-        Q(area__nombre_unidad__in=areas) | Q(area__isnull=True)
-    )
-
-
 def _obtener_dispositivos_base():
     # Query base compartida por listado y busqueda.
     return Dispositivo.objects.select_related(
@@ -436,17 +420,20 @@ def _aplicar_busqueda_dispositivos(dispositivos, consulta):
         return dispositivos
 
     filtro_busqueda = (
-        Q(tipo__nombre__icontains=consulta)
+        Q(codigo__icontains=consulta)
+        | Q(tipo__nombre__icontains=consulta)
         | Q(marca__nombre__icontains=consulta)
         | Q(colores__nombre__icontains=consulta)
         | Q(inventario_bienes_nacionales__icontains=consulta)
         | Q(inventario_numero_ficha__icontains=consulta)
     )
 
-    codigo_numerico = "".join(caracter for caracter in consulta if caracter.isdigit())
+    # Las etiquetas impresas antes de que el codigo llevara el area dicen
+    # DISP-00038, que era el id. Se siguen encontrando por ese numero.
+    etiqueta_vieja = re.fullmatch(r"DISP-(\d{5,9})", consulta.strip().upper())
 
-    if codigo_numerico:
-        filtro_busqueda |= Q(pk=int(codigo_numerico))
+    if etiqueta_vieja:
+        filtro_busqueda |= Q(pk=int(etiqueta_vieja.group(1)))
 
     return dispositivos.filter(filtro_busqueda)
 
@@ -494,7 +481,7 @@ def listado_dispositivos(request):
     filtro_area = request.GET.get("area", "").strip()
 
     dispositivos = _aplicar_busqueda_dispositivos(
-        _acotar_al_area(_obtener_dispositivos_base(), request.user),
+        acotar_al_area(_obtener_dispositivos_base(), request.user),
         consulta,
     )
 
@@ -876,7 +863,7 @@ def buscar_dispositivo(request):
 
     if consulta or filtro_area:
         dispositivos = _aplicar_busqueda_dispositivos(
-            _acotar_al_area(_obtener_dispositivos_base(), request.user),
+            acotar_al_area(_obtener_dispositivos_base(), request.user),
             consulta,
         )
 

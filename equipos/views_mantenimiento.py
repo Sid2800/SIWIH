@@ -163,9 +163,8 @@ def panel_mantenimiento(request):
         .order_by("fecha")
     )
 
-    if areas is not None:
-        proximas = proximas.filter(plan__dispositivo__area__nombre_unidad__in=areas)
-        abiertas = _ordenes_de_las_areas(abiertas, areas, request.user)
+    proximas = proximas.filter(plan__dispositivo__area__nombre_unidad__in=areas)
+    abiertas = _ordenes_de_las_areas(abiertas, areas, request.user)
 
     # Equipos que deberian tener plan y no lo tienen. Es el agujero que de
     # otro modo no se ve: un aparato con frecuencia declarada pero sin plan no
@@ -183,8 +182,7 @@ def panel_mantenimiento(request):
         .order_by("tipo__nombre", "id")
     )
 
-    if areas is not None:
-        sin_plan = sin_plan.filter(area__nombre_unidad__in=areas)
+    sin_plan = sin_plan.filter(area__nombre_unidad__in=areas)
 
     # Cada bloque se pagina por separado y con su propio parametro: son
     # cuatro listas en una pantalla, y una sola «pagina» las moveria todas a
@@ -276,13 +274,11 @@ def _responsable_del_calendario(request, areas):
     # El selector solo ofrece a quien el usuario puede ver. La lista no es
     # la barrera, es la comodidad: la eleccion se vuelve a comprobar abajo
     # porque el parametro llega por URL y se puede escribir a mano.
-    responsables = list(usuarios_de_mantenimiento())
-    if areas is not None:
-        permitidos = set(usuarios_en_areas(areas))
-        responsables = [
-            u for u in responsables
-            if u.pk in permitidos or u.pk == request.user.pk
-        ]
+    permitidos = usuarios_en_areas(areas)
+    responsables = [
+        u for u in usuarios_de_mantenimiento()
+        if u.pk in permitidos or u.pk == request.user.pk
+    ]
     elegido = request.user
 
     pedido = (request.GET.get("responsable") or "").strip()
@@ -707,8 +703,7 @@ def listado_ordenes(request):
     )
 
     areas = areas_visibles(request.user)
-    if areas is not None:
-        ordenes = _ordenes_de_las_areas(ordenes, areas, request.user)
+    ordenes = _ordenes_de_las_areas(ordenes, areas, request.user)
 
     busqueda = (request.GET.get("q") or "").strip()
     estado = (request.GET.get("estado") or "").strip()

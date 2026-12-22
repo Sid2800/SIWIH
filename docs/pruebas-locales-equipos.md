@@ -92,6 +92,10 @@ todavía lo usa alguien: una marca que acabó en un equipo de verdad se queda.
   personas o más, el combo de *quién le puede ayudar* aparece en las tres
   y se puede escribir para filtrar. Esa es la única forma de probarlo:
   con una sola persona el sistema oculta el combo a propósito.
+- **Código del equipo por área**: `DISP-ST-0001`, `DISP-B-0001`,
+  `DISP-M-0001`. Son las letras del ticket, sin año. Si el equipo cambia de
+  área recibe el siguiente código de la nueva. Una etiqueta vieja
+  (`DISP-00038`) se sigue encontrando en el buscador.
 - **Aislamiento entre áreas**: `prueba_bio1` no ve nada de Mantenimiento ni
   de Soporte, y al revés. Una cuenta de superusuario sí ve las tres, así que
   esto no se puede comprobar desde la suya.

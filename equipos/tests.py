@@ -183,6 +183,24 @@ def _dispositivo_de_prueba(usuario, categoria="MEDICO"):
         modificado_por=usuario,
     )
 
+
+def _dar_area(usuario, nombre="BIOMEDICO"):
+    """Pone al usuario en un area. El superusuario tambien la necesita."""
+    from usuario.models import PerfilUnidad
+
+    unidad, _ = Unidad.objects.get_or_create(
+        nombre_unidad=nombre,
+        defaults={
+            "nombre_corto_unidad": nombre[:3],
+            "creado_por": usuario,
+            "modificado_por": usuario,
+        },
+    )
+    PerfilUnidad.objects.create(
+        usuario=usuario, servicio_unidad=unidad, rol="digitador"
+    )
+
+
 def _plan_en(dispositivo, **datos):
     """Crea el plan por `crear_plan`, o a mano si el equipo no tiene area.
 
@@ -1980,6 +1998,7 @@ class PantallasDeMantenimientoTests(TestCase):
             username="zz_pantallas_mant",
             password="clave-de-prueba",
         )
+        _dar_area(cls.usuario)
         cls.dispositivo = _dispositivo_de_prueba(cls.usuario)
 
     def setUp(self):
@@ -2102,6 +2121,7 @@ class ActividadesEnLaHojaTests(TestCase):
             username="zz_hoja",
             password="clave-de-prueba",
         )
+        _dar_area(cls.usuario)
         cls.dispositivo = _dispositivo_de_prueba(cls.usuario)
 
     def setUp(self):
@@ -2274,6 +2294,7 @@ class RegistrarVisitaDesdeElCalendarioTests(TestCase):
             username="zz_registrar",
             password="clave-de-prueba",
         )
+        _dar_area(cls.usuario)
         cls.primero = _dispositivo_de_prueba(cls.usuario)
 
         # Un segundo equipo del mismo tipo: es el caso de la salida a revisar
@@ -2781,13 +2802,13 @@ class AislamientoPorAreaTests(TestCase):
         )
         self.assertEqual(respuesta.context["responsable_elegido"], self.usuario_soporte)
 
-    def test_el_admin_si_ve_el_de_otro(self):
+    def test_el_admin_tampoco_ve_el_de_otra_area(self):
         self.client.force_login(self.usuario_admin)
         respuesta = self.client.get(
             reverse("calendario_mantenimiento_equipos"),
             {"responsable": self.usuario_biomedico.pk},
         )
-        self.assertEqual(respuesta.context["responsable_elegido"], self.usuario_biomedico)
+        self.assertEqual(respuesta.context["responsable_elegido"], self.usuario_admin)
 
     def test_mantenimiento_no_ve_el_calendario_de_biomedico(self):
         """Las tres areas estan separadas, tambien estas dos.
@@ -2832,16 +2853,32 @@ class AislamientoPorAreaTests(TestCase):
         respuesta = self.client.get(reverse("panel_mantenimiento_equipos"))
         self.assertEqual(list(respuesta.context["atrasadas"]), [])
 
-    def test_el_admin_ve_todo_en_el_panel(self):
-        self.client.force_login(self.usuario_admin)
-        respuesta = self.client.get(reverse("panel_mantenimiento_equipos"))
-        atrasadas = list(respuesta.context["atrasadas"])
-        for visita in (
-            self.visita_de_biomedico,
-            self.visita_de_soporte,
-            self.visita_sin_area,
-        ):
-            self.assertIn(visita, atrasadas)
+    def test_ni_el_superusuario_ve_otras_areas_en_mantenimiento(self):
+        """Una cuenta de Soporte con superusuario veia lo de Biomedico."""
+        _dar_area(self.root, "SOPORTE TECNOLOGICO")
+        ajeno = self.visita_de_biomedico.plan.dispositivo
+        self.client.force_login(self.root)
+
+        panel = self.client.get(reverse("panel_mantenimiento_equipos")).context
+        self.assertEqual(list(panel["atrasadas"]), [self.visita_de_soporte])
+
+        # Sin plan, el mismo equipo caeria en «Equipos sin programar».
+        ajeno.plan_mantenimiento.visitas.all().delete()
+        ajeno.plan_mantenimiento.delete()
+        Dispositivo.objects.filter(pk=ajeno.pk).update(
+            frecuencia_mantenimiento_meses=6
+        )
+        panel = self.client.get(reverse("panel_mantenimiento_equipos")).context
+        self.assertNotIn(ajeno, list(panel["sin_plan"]))
+
+    def test_las_garantias_son_solo_las_del_area(self):
+        self.client.force_login(self.usuario_soporte)
+        respuesta = self.client.get(
+            reverse("panel_garantias_equipos"), {"estado": "sin_garantia"}
+        )
+        areas = {equipo.area for equipo in respuesta.context["equipos"]}
+        self.assertIn(self.u_soporte, areas)
+        self.assertNotIn(self.u_bio, areas)
 
     def test_el_listado_de_ordenes_solo_trae_las_de_su_area(self):
         def orden_para(visita, creador):
@@ -2873,8 +2910,8 @@ class AislamientoPorAreaTests(TestCase):
                 "ordenes"
             ]
         ]
-        self.assertIn(orden_bio.pk, ids)
-        self.assertIn(orden_sop.pk, ids)
+        self.assertNotIn(orden_bio.pk, ids)
+        self.assertNotIn(orden_sop.pk, ids)
 
     def _linea(self, orden):
         return ActividadEnOrdenTrabajo.objects.create(
@@ -3073,11 +3110,13 @@ class AislamientoPorAreaTests(TestCase):
         respuesta = self.client.get(reverse("orden_trabajo_equipos", args=[orden.pk]))
         self.assertEqual(respuesta.status_code, 302)
 
-    def test_el_admin_abre_cualquier_orden(self):
+    def test_el_admin_tampoco_abre_la_orden_de_otra_area(self):
         orden = self._orden(self.usuario_biomedico, self.visita_de_biomedico)
         self.client.force_login(self.usuario_admin)
         respuesta = self.client.get(reverse("orden_trabajo_equipos", args=[orden.pk]))
-        self.assertEqual(respuesta.status_code, 200)
+        self.assertRedirects(
+            respuesta, reverse("acceso_denegado"), fetch_redirect_response=False
+        )
 
     def test_no_desactiva_el_plan_de_otra_area(self):
         plan = self.visita_de_biomedico.plan
@@ -3867,8 +3906,10 @@ class OrdenPdfTests(TestCase):
     def test_una_orden_sin_actividades_ni_area_en_el_equipo_se_genera(self):
         sin_area = _dispositivo_de_prueba(self.usuario_soporte)
         orden = self._orden(sin_area)
-        # El equipo sin area solo lo ve quien ve todas las areas.
-        respuesta = self._pdf(orden, self.root)
+        # La orden sobre un equipo sin area la abre quien la levanto.
+        sin_area.area = None
+        sin_area.save()
+        respuesta = self._pdf(orden)
         self.assertEqual(respuesta.status_code, 200)
         self.assertTrue(respuesta.content.startswith(b"%PDF"))
 
@@ -7798,3 +7839,59 @@ class FilasPorPaginaTests(TestCase):
         claves = [clave for clave, _ in contexto["parametros_de_pagina"]]
         self.assertNotIn("pagina", claves)
         self.assertNotIn("por_pagina", claves)
+
+
+class CodigoDeEquipoPorAreaTests(TestCase):
+    """El codigo dice de que area es el equipo, con las letras del ticket."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.root = User.objects.create_superuser("zz_cod_root", password="x")
+
+    def _equipo(self, area, n):
+        usuario = User.objects.create_user(f"zz_cod_{n}", password="x")
+        equipo = _dispositivo_de_prueba(usuario)
+        unidad = None
+        if area:
+            unidad, _ = Unidad.objects.get_or_create(
+                nombre_unidad=area,
+                defaults={
+                    "nombre_corto_unidad": area[:3],
+                    "creado_por": self.root,
+                    "modificado_por": self.root,
+                },
+            )
+        equipo.area = unidad
+        equipo.save()
+        return equipo
+
+    def test_cada_area_lleva_sus_letras_y_su_propia_cuenta(self):
+        self.assertEqual(self._equipo("SOPORTE TECNOLOGICO", 1).codigo, "DISP-ST-0001")
+        self.assertEqual(self._equipo("MANTENIMIENTO", 2).codigo, "DISP-M-0001")
+        self.assertEqual(self._equipo("SOPORTE TECNOLOGICO", 3).codigo, "DISP-ST-0002")
+        self.assertEqual(self._equipo(None, 4).codigo, "DISP-SA-0001")
+
+    def test_editar_no_cambia_el_codigo_y_cambiar_de_area_si(self):
+        equipo = self._equipo("SOPORTE TECNOLOGICO", 1)
+        equipo.observaciones = "Revisado"
+        equipo.save()
+        self.assertEqual(equipo.codigo, "DISP-ST-0001")
+
+        equipo.area = self._equipo("MANTENIMIENTO", 2).area
+        equipo.save(update_fields=["area"])
+        equipo.refresh_from_db()
+        self.assertEqual(equipo.codigo, "DISP-M-0002")
+
+    def test_se_busca_por_el_codigo_nuevo_y_por_la_etiqueta_vieja(self):
+        _dar_area(self.root, "SOPORTE TECNOLOGICO")
+        equipo = self._equipo("SOPORTE TECNOLOGICO", 1)
+        otro = self._equipo("SOPORTE TECNOLOGICO", 2)
+        self.client.force_login(self.root)
+
+        for consulta in ("disp-st-0001", f"DISP-{equipo.pk:05d}"):
+            respuesta = self.client.get(
+                reverse("listado_dispositivos_equipos"), {"q": consulta}
+            )
+            vistos = list(respuesta.context["dispositivos"])
+            self.assertIn(equipo, vistos)
+            self.assertNotIn(otro, vistos)

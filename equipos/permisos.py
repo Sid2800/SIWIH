@@ -101,38 +101,30 @@ def puede_usar_formularios_equipos(user):
     )
 
 
-# Quien supervisa el inventario de las tres areas. El area no concede
-# permisos: esto no abre el modulo a nadie, solo dice a quien no se le acota
-# el inventario. No alcanza a los encargos: ver `areas_de_encargos`.
-ROLES_QUE_VEN_TODAS_LAS_AREAS = ["admin"]
+# Quien puede tocar un equipo al que nadie le puso area. No le ensancha la
+# vista a nadie: cada quien ve solo lo de su area, tambien el superusuario.
+ROLES_QUE_SUPERVISAN = ["admin"]
 
 
-def puede_ver_todas_las_areas(user):
-    """Superusuario y rol admin supervisan el inventario de cualquier area.
-
-    Es el permiso del inventario y del mantenimiento programado, no el de los
-    encargos. Existe sobre todo por el equipo sin area: nadie mas puede
-    programarlo, y sin esta salida un aparato al que nadie clasifico se
-    queda sin mantenimiento para siempre, que es peor que el riesgo de que
-    alguien vea de mas.
-    """
+def puede_atender_equipos_sin_area(user):
+    """Superusuario y rol admin: los unicos que tocan un equipo sin area."""
     return _tiene(
         user,
-        ROLES_QUE_VEN_TODAS_LAS_AREAS,
+        ROLES_QUE_SUPERVISAN,
         constantes.EQUIPOS_MANTENIMIENTO_UNIDADES,
     )
 
 
 def areas_visibles(user):
-    """Areas cuyo inventario puede ver el usuario; None si puede ver todas.
+    """Areas cuyos equipos y mantenimientos ve el usuario: solo la suya.
 
-    None y () significan cosas opuestas a proposito: None es "sin filtro" y
-    solo lo recibe quien ve todas las areas, mientras que () es "ninguna" y es
-    lo que recibe quien no tiene area.
+    Sin excepcion para nadie. Mientras la hubo para el superusuario, una
+    cuenta de Soporte Tecnologico con ese permiso veia en el panel los
+    aspiradores y autoclaves de Biomedico.
+
+    Devuelve siempre una tupla, nunca None; () es "ninguna", y es lo que
+    recibe quien no tiene area.
     """
-    if puede_ver_todas_las_areas(user):
-        return None
-
     return areas_del_usuario(user)
 
 
@@ -143,12 +135,6 @@ def areas_de_encargos(user):
     area le solicitan es asunto de esa area. Mientras la hubo, la unica
     cuenta desde la que se administra el sistema veia la cola de las tres y
     el aislamiento no se podia comprobar desde ninguna parte.
-
-    Va aparte de `areas_visibles` y no la reemplaza porque las dos preguntas
-    son distintas. El inventario conserva su salida para el supervisor por un
-    motivo concreto -el equipo sin area, que si no no lo programa nadie- y
-    ese motivo no se da en los encargos: un encargo siempre nace con area,
-    asi que ninguno puede quedar sin dueno por no tenerla.
 
     Devuelve siempre una tupla, nunca None. Que no exista un valor que
     signifique "sin filtro" es lo que impide que un llamador se olvide.
@@ -161,17 +147,13 @@ def _area_es_de_su_grupo(user, area):
 
     Es la unica comparacion de area contra area: la visita, el plan y el
     equipo la usan, para que no haya tres versiones de la misma regla. Un
-    equipo sin area no es de nadie, y por eso solo lo toca quien ve todas las
-    areas. Si no se tratara asi, el equipo sin area seria el hueco por donde
-    cualquiera opera sobre cualquier cosa; y si nadie pudiera tocarlo, seria
-    un aparato sin mantenimiento posible.
+    equipo sin area no es de nadie, y por eso solo lo toca quien supervisa:
+    si no, seria el hueco por donde cualquiera opera sobre cualquier cosa.
     """
-    areas = areas_visibles(user)
+    if area is None:
+        return puede_atender_equipos_sin_area(user)
 
-    if areas is None:
-        return True
-
-    return area is not None and area.nombre_unidad in areas
+    return area.nombre_unidad in areas_visibles(user)
 
 
 def puede_actuar_sobre_visita(user, visita):
@@ -195,7 +177,7 @@ def puede_actuar_sobre_dispositivo(user, dispositivo):
 
 def puede_ver_calendario_de(user, otro):
     """El calendario de otra persona: solo si es de su area."""
-    if otro.pk == user.pk or puede_ver_todas_las_areas(user):
+    if otro.pk == user.pk:
         return True
 
     # Se pregunta lo mismo que usa el selector para armar su lista
@@ -212,16 +194,11 @@ def puede_actuar_sobre_orden(user, orden):
     recien creada no tiene equipos y por tanto no tiene area; por eso quien la
     abrio entra, o quedaria fuera de la pantalla a la que se le redirige.
     """
-    areas = areas_visibles(user)
-
-    if areas is None:
-        return True
-
     if orden.creado_por_id == user.pk:
         return True
 
     return orden.equipos.filter(
-        dispositivo__area__nombre_unidad__in=areas
+        dispositivo__area__nombre_unidad__in=areas_visibles(user)
     ).exists()
 
 

@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
-from django.db import models
+from django.db import models, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
@@ -569,7 +569,50 @@ class Procedencia(models.Model):
 # Guarda la ficha del equipo y apunta a catalogos por FK para mantener la base
 # ligera: se guardan ids numericos, no textos repetidos.
 
+class CorrelativoEquipo(models.Model):
+    """Ultimo numero de codigo entregado a los equipos de cada area.
+
+    A diferencia del de tickets no lleva anio: un equipo dura muchos y su
+    codigo va pegado en el. Un numero entregado no se reutiliza aunque el
+    equipo se borre o cambie de area.
+    """
+
+    prefijo = models.CharField(max_length=10, unique=True)
+    ultimo = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "equipo_correlativo_equipo"
+        verbose_name = "Correlativo de equipos"
+        verbose_name_plural = "Correlativos de equipos"
+
+    @classmethod
+    def siguiente(cls, prefijo):
+        """Entrega el siguiente numero; la fila bloqueada evita repetirlo."""
+        with transaction.atomic():
+            cls.objects.get_or_create(prefijo=prefijo)
+            fila = cls.objects.select_for_update().get(prefijo=prefijo)
+            fila.ultimo += 1
+            fila.save(update_fields=["ultimo"])
+            return fila.ultimo
+
+    def __str__(self):
+        return f"{self.prefijo}: {self.ultimo}"
+
+
 class Dispositivo(models.Model):
+    PREFIJO_CODIGO = "DISP"
+    # Equipo que nadie ha clasificado; recibe el de su area al asignarsela.
+    PREFIJO_SIN_AREA = "SA"
+
+    # DISP-ST-0001: las mismas letras de area que el ticket (TK-ST-2026-0001).
+    # Lo pone save(); se guarda porque el numero corre por area y no sale del id.
+    codigo = models.CharField(
+        max_length=30,
+        unique=True,
+        null=True,
+        editable=False,
+        verbose_name="Código",
+    )
     tipo = models.ForeignKey(
         TipoDispositivo,
         on_delete=models.PROTECT,
@@ -728,12 +771,23 @@ class Dispositivo(models.Model):
             ),
         ]
 
-    @property
-    def codigo(self):
-        # Codigo visible para usuarios. No se guarda en la tabla; se calcula con el id.
-        if not self.pk:
-            return "DISP-SIN-ID"
-        return f"DISP-{self.pk:05d}"
+    def _asignar_codigo(self):
+        """Pone el codigo del area, o lo cambia si el equipo cambio de area.
+
+        Mientras el area no cambie, el codigo no se toca nunca: esta impreso
+        y pegado en el aparato. Devuelve si hubo cambio.
+        """
+        prefijo = (
+            prefijo_de_area(self.area.nombre_unidad if self.area_id else "")
+            or self.PREFIJO_SIN_AREA
+        )
+        inicio = f"{self.PREFIJO_CODIGO}-{prefijo}-"
+
+        if self.codigo and self.codigo.startswith(inicio):
+            return False
+
+        self.codigo = f"{inicio}{CorrelativoEquipo.siguiente(prefijo):04d}"
+        return True
 
     @property
     def nombre(self):
@@ -891,10 +945,16 @@ class Dispositivo(models.Model):
 
     def save(self, *args, **kwargs):
         self.full_clean()
-        return super().save(*args, **kwargs)
+
+        # El numero y la fila van juntos: si el alta falla, no se gasta.
+        with transaction.atomic():
+            campos = kwargs.get("update_fields")
+            if self._asignar_codigo() and campos is not None:
+                kwargs["update_fields"] = {*campos, "codigo"}
+            return super().save(*args, **kwargs)
 
     def __str__(self):
-        return f"{self.codigo} - {self.nombre}"
+        return f"{self.codigo or 'SIN CÓDIGO'} - {self.nombre}"
 
 
 class DispositivoColor(models.Model):

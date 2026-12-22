@@ -2213,8 +2213,7 @@ class EquipoEnOrdenForm(forms.ModelForm):
         # listado de su area y escribe un registro de mantenimiento. Solo se
         # ofrecen los del grupo de areas de quien opera.
         self._areas = areas_visibles(usuario)
-        if self._areas is not None:
-            candidatos = candidatos.filter(area__nombre_unidad__in=self._areas)
+        candidatos = candidatos.filter(area__nombre_unidad__in=self._areas)
 
         if self.orden is not None:
             candidatos = candidatos.filter(tipo_id=self.orden.tipo_id)

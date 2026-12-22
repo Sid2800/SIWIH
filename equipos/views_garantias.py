@@ -30,7 +30,11 @@ from .services.garantia_service import (
     puede_renovarse,
     puede_terminarse,
 )
-from .view_helpers import _obtener_asignacion_actual, registrar_errores_vista
+from .view_helpers import (
+    _obtener_asignacion_actual,
+    acotar_al_area,
+    registrar_errores_vista,
+)
 from .view_constants import CSS_ESTADO_GARANTIA
 
 
@@ -51,7 +55,8 @@ def panel_garantias(request):
 
     # Los equipos dados de baja no entran: su garantia dejo de importar.
     dispositivos = (
-        Dispositivo.objects.exclude(estado=EstadoDispositivo.DADO_DE_BAJA)
+        acotar_al_area(Dispositivo.objects.all(), request.user)
+        .exclude(estado=EstadoDispositivo.DADO_DE_BAJA)
         .select_related("tipo", "marca", "modelo")
         # La garantia vigente y sus pausas se traen de una vez: sin esto el
         # panel hacia dos consultas por cada equipo de la lista.

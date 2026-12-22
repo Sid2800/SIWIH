@@ -6,11 +6,13 @@
 import logging
 from functools import wraps
 
+from django.db.models import Q
 from django.http import Http404
 
 from core.services.server_image.media_service import MediaService
 from .forms import TIPOS_IMAGEN_DISPOSITIVO
 from .models import BajaDispositivo, OrdenTrabajoBajaDispositivo
+from .services.area_service import areas_del_usuario
 from .view_constants import ICONOS_TIPO_IMAGEN
 
 logger = logging.getLogger("siwi")
@@ -158,3 +160,17 @@ def contexto_de_pagina(request, parametro_pagina="pagina"):
         "tamanos_de_pagina": TAMANOS_DE_PAGINA,
         "parametros_de_pagina": parametros,
     }
+
+
+def acotar_al_area(dispositivos, user):
+    """Deja solo los equipos del area del usuario, y los que no tienen area.
+
+    El equipo sin area lo ve todo el mundo a proposito. No es de nadie, y si
+    solo lo viera su area -que no tiene- no lo veria nadie: se quedaria
+    invisible para siempre y sin forma de clasificarlo. Verlo es justo lo que
+    permite arreglarlo.
+    """
+    areas = areas_del_usuario(user)
+    return dispositivos.filter(
+        Q(area__nombre_unidad__in=areas) | Q(area__isnull=True)
+    )
