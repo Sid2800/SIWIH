@@ -9,6 +9,7 @@
      data-url-entries="{% url 'calendario_entries_equipos' %}"
      data-responsable="{{ responsable_elegido.pk }}"
      data-mes="{{ mes|date:'Y-m' }}"
+     data-dia="{{ dia }}"
      data-url-mover="{% url 'mover_visita_equipos' 0 %}"
      data-url-omitir="{% url 'omitir_visita_equipos' 0 %}">
 
@@ -42,6 +43,34 @@
                         {{ usuario.get_full_name|default:usuario.username }}
                     </option>
                 {% endfor %}
+            </select>
+        </label>
+
+        {% comment %} Sin name: los aplica el script sin recargar. Lo que viaja
+           al servidor son los dos campos ocultos, para que cambiar de
+           responsable no devuelva al mes de hoy. {% endcomment %}
+        <input type="hidden" name="mes" value="{{ mes|date:'Y-m' }}">
+        <input type="hidden" name="dia" value="{{ dia }}">
+        <label class="equipos-calendario__responsable">
+            <span>Año</span>
+            <select class="formularioCampo-select" data-filtro-anio>
+                {% for anio in anios %}
+                    <option value="{{ anio|stringformat:'d' }}" {% if anio == mes.year %}selected{% endif %}>{{ anio|stringformat:'d' }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label class="equipos-calendario__responsable">
+            <span>Mes</span>
+            <select class="formularioCampo-select" data-filtro-mes>
+                {% for valor, etiqueta in meses %}
+                    <option value="{{ valor }}" {% if valor == mes.month %}selected{% endif %}>{{ etiqueta }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label class="equipos-calendario__responsable">
+            <span>Día</span>
+            <select class="formularioCampo-select" data-filtro-dia>
+                <option value="">Todo el mes</option>
             </select>
         </label>
     </form>
@@ -88,7 +117,17 @@
 
     <section class="equipos-mantenimiento__bloque">
         <header class="equipos-mantenimiento__bloque-titulo">
-            <h3 class="sin-margen">Pendientes del mes</h3>
+            <h3 class="sin-margen">Correctivos <span data-periodo>del mes</span></h3>
+        </header>
+        <ul class="equipos-calendario__visitas" data-correctivos></ul>
+        <p class="equipos-mantenimiento__vacio" data-correctivos-vacio hidden>
+            No hay órdenes correctivas en esas fechas.
+        </p>
+    </section>
+
+    <section class="equipos-mantenimiento__bloque">
+        <header class="equipos-mantenimiento__bloque-titulo">
+            <h3 class="sin-margen">Preventivos pendientes <span data-periodo>del mes</span></h3>
         </header>
         {% comment %} El script recorta la lista a este numero y deja un boton
            para ver el resto: las visitas del mes las trae el por AJAX, asi
@@ -102,7 +141,7 @@
                 hidden></button>
         <p class="equipos-mantenimiento__vacio" data-pendientes-vacio hidden>
             {{ responsable_elegido.get_full_name|default:responsable_elegido.username }}
-            no tiene visitas pendientes este mes.
+            no tiene visitas pendientes en esas fechas.
         </p>
     </section>
 

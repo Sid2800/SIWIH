@@ -51,7 +51,7 @@ def orden_pdf(request, orden_id):
     # actividades en una consulta cada uno.
     orden = get_object_or_404(
         OrdenTrabajoMantenimiento.objects.select_related(
-            "tipo", "operario", "jefe_servicio"
+            "tipo", "operario", "area", "jefe_servicio"
         ),
         pk=orden_id,
     )

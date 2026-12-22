@@ -6,7 +6,7 @@
 {% block content %}
 <div class="contenedor2 equipos-pagina equipos-mantenimiento equipos-orden"
      data-orden="{{ orden.pk }}"
-     data-tipo="{{ orden.tipo_id }}"
+     data-tipo="{{ orden.tipo_id|default:'' }}"
      data-url-agregar-equipo="{% url 'agregar_equipo_orden_equipos' orden.pk %}"
      data-url-quitar-equipo="{% url 'quitar_equipo_orden_equipos' 0 %}"
      data-url-agregar-actividad="{% url 'agregar_actividad_orden_equipos' orden.pk %}"
@@ -38,11 +38,29 @@
         {% endfor %}
     {% endif %}
 
+    {% if puede_editar %}
+        <p class="equipos-mantenimiento__nota">
+            {{ orden.numero_orden }} es una referencia provisional. El número
+            definitivo se asigna al cerrar la orden.
+        </p>
+    {% elif orden.motivo_anulacion %}
+        <p class="equipos-orden__mensaje">Orden anulada: {{ orden.motivo_anulacion }}</p>
+    {% endif %}
+
     <section class="equipos-orden__cabecera">
         <dl class="equipos-orden__datos">
-            <div><dt>Tipo de equipo</dt><dd>{{ orden.tipo.nombre }}</dd></div>
+            <div><dt>Tipo de equipo</dt><dd>{{ orden.tipo_nombre }}</dd></div>
             <div><dt>Clase</dt><dd>{{ orden.get_clase_display }}</dd></div>
+            <div><dt>Área que ejecuta</dt><dd>{{ orden.area.nombre_unidad|default:"Sin área" }}</dd></div>
             <div><dt>Fecha</dt><dd>{{ orden.fecha|date:"d/m/Y" }}</dd></div>
+            <div><dt>Inicio</dt><dd>{{ orden.inicio|date:"d/m/Y H:i" }}</dd></div>
+            <div>
+                <dt>{% if orden.estado == 3 %}Anulada{% else %}Cierre{% endif %}</dt>
+                <dd>{{ orden.fecha_cierre|date:"d/m/Y H:i"|default:"En curso" }}</dd>
+            </div>
+            {% if orden.estado == 2 %}
+                <div><dt>Duración</dt><dd>{{ orden.duracion_texto }}</dd></div>
+            {% endif %}
             <div>
                 <dt>Operario</dt>
                 <dd>{{ orden.operario.get_full_name|default:orden.operario.username }}</dd>
@@ -57,7 +75,16 @@
                     {{ orden.get_estado_display }}
                 </dd>
             </div>
-            {% if orden.origen == 2 %}
+            {% for ticket in tickets %}
+                <div>
+                    <dt>Ticket</dt>
+                    <dd>
+                        <a href="{% url 'detalle_ticket_equipos' ticket.pk %}">{{ ticket.numero_ticket }}</a>
+                        · {{ ticket.get_criticidad_display|default:"Sin clasificar" }}
+                    </dd>
+                </div>
+            {% endfor %}
+            {% if orden.solicitado_por %}
                 {% comment %} La solicitud llego en papel: quien la pidio no usa el
                    sistema, y la fecha en que pidio no es la fecha en que se
                    digito. Las dos cosas se muestran por separado. {% endcomment %}
@@ -133,35 +160,39 @@
                             <a href="{% url 'detalle_dispositivo_equipos' fila.dispositivo_id %}">
                                 {{ fila.dispositivo.codigo }}
                             </a>
-                            {% if fila.dispositivo.marca %}
-                                <small>{{ fila.dispositivo.marca.nombre }}</small>
-                            {% endif %}
+                            <small>
+                                {{ fila.dispositivo.marca.nombre|default:"" }}
+                                {{ fila.dispositivo.modelo.nombre|default:"" }}
+                                {% if fila.dispositivo.numero_serie %}· s/n {{ fila.dispositivo.numero_serie }}{% endif %}
+                            </small>
                         </td>
                         <td data-titulo="Ambiente">{{ fila.ambiente|default:"—" }}</td>
-                        <td data-titulo="Inicio">{{ fila.hora_inicio|time:"H:i"|default:"—" }}</td>
-                        <td data-titulo="Final">{{ fila.hora_final|time:"H:i"|default:"—" }}</td>
+                        <td data-titulo="Inicio">{{ fila.inicio_texto|default:"—" }}</td>
+                        <td data-titulo="Final">{{ fila.final_texto|default:"—" }}</td>
                         <td data-titulo="Minutos">{{ fila.minutos|default:"—" }}</td>
                         {% if puede_editar %}
                             <td>
+                                {% if fila.dispositivo_id not in equipos_de_tickets %}
                                 <button type="button" class="equipos-orden__quitar"
                                         data-quita-equipo="{{ fila.pk }}"
                                         aria-label="Quitar este equipo de la orden">
                                     <i class="bi bi-x-lg"></i>
                                 </button>
+                                {% endif %}
                             </td>
                         {% endif %}
                     </tr>
                 {% empty %}
                     <tr data-sin-equipos>
                         <td colspan="6" class="equipos-mantenimiento__vacio">
-                            Todavía no hay equipos en esta hoja.
+                            {% if orden.tipo_id %}Todavía no hay equipos en esta hoja.{% else %}Es un trabajo sin equipo.{% endif %}
                         </td>
                     </tr>
                 {% endfor %}
             </tbody>
         </table>
 
-        {% if puede_editar %}
+        {% if puede_agregar_equipos %}
             <form class="equipos-orden__agregar" data-form-equipo
                   method="post" action="{% url 'agregar_equipo_orden_equipos' orden.pk %}">
                 {% csrf_token %}
@@ -190,7 +221,7 @@
         <header class="equipos-mantenimiento__bloque-titulo">
             <h3 class="sin-margen">
                 <i class="bi bi-list-ol"></i>
-                Lo que se hizo
+                Lo que se hizo, paso a paso
             </h3>
             <span class="equipos-mantenimiento__contador" data-contador-actividades>
                 {{ actividades|length }}
@@ -211,7 +242,7 @@
                 </li>
             {% empty %}
                 <li data-sin-lineas class="equipos-mantenimiento__vacio">
-                    Escriba la primera actividad.
+                    Escriba el primer paso. Puede agregar todos los que haga falta.
                 </li>
             {% endfor %}
         </ol>
@@ -237,7 +268,7 @@
                 </div>
                 <button type="submit" class="formularioBotones-boton">
                     <i class="bi bi-plus-lg"></i>
-                    Agregar
+                    Agregar paso
                 </button>
             </form>
 
@@ -245,7 +276,7 @@
                 <div class="equipos-orden__habituales">
                     <p class="equipos-mantenimiento__nota">
                         Lo que normalmente se le hace a un
-                        {{ orden.tipo.nombre|lower }}. Un clic la escribe en el
+                        {{ orden.tipo_nombre|lower }}. Un clic la escribe en el
                         campo; agregarla sigue siendo decisión suya.
                     </p>
                     <ul class="equipos-orden__habituales-lista">
@@ -261,6 +292,28 @@
             {% endif %}
         {% endif %}
     </section>
+
+    {% if puede_editar and not tiene_visitas %}
+        <details class="equipos-orden__anular">
+            <summary>Anular esta orden</summary>
+            <p class="equipos-mantenimiento__nota">
+                Úselo si el trabajo no se va a hacer. No gasta número{% if tickets %} y el
+                ticket vuelve a la cola{% endif %}.
+            </p>
+            <form method="post" action="{% url 'anular_orden_equipos' orden.pk %}">
+                {% csrf_token %}
+                <div class="equipos-orden__campo">
+                    <label for="motivo_anulacion">¿Por qué se anula?</label>
+                    <input type="text" id="motivo_anulacion" name="motivo"
+                           class="formularioCampo-text" maxlength="250" required>
+                </div>
+                <button type="submit" class="formularioBotones-boton equipos-orden__cerrar">
+                    <i class="bi bi-x-lg"></i>
+                    Anular orden
+                </button>
+            </form>
+        </details>
+    {% endif %}
 
     <p class="equipos-orden__aviso" data-aviso role="status" aria-live="polite"></p>
 </div>

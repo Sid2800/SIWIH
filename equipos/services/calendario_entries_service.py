@@ -17,10 +17,17 @@ reglas condicionan todo lo de abajo:
 
 from datetime import datetime, time, timedelta
 
+from django.db.models import Q
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.html import escape
 
-from ..models import EstadoVisitaPreventiva
+from ..models import (
+    ClaseMantenimiento,
+    EstadoOrdenTrabajo,
+    EstadoVisitaPreventiva,
+    OrdenTrabajoMantenimiento,
+)
 from .calendario_service import calendario_de
 
 # Colores por situacion. Lo arrastrado es rojo y nada mas lo usa: debe poder
@@ -29,7 +36,12 @@ COLOR_AL_DIA = "#1565c0"
 COLOR_ARRASTRADA = "#c62828"
 COLOR_REALIZADA = "#2e7d32"
 COLOR_OMITIDA = "#757575"
+COLOR_CORRECTIVO = "#b45309"
 COLOR_TEXTO = "#ffffff"
+
+# TimeGrid exige ids enteros y unicos. Los de una orden no pueden chocar con
+# los de una visita, y la misma orden ocupa varios dias.
+_ID_CORRECTIVO = 1_000_000_000
 
 # La ventana horaria es la misma con que calendarioMantenimiento.js crea la
 # rejilla (startHour 7, endHour 17). Un hueco fuera de ella cuenta como
@@ -123,6 +135,99 @@ def _datos(visita, equipo):
     }
 
 
+def correctivos_de(responsable, desde, hasta, areas=None):
+    """Las ordenes correctivas que esa persona tuvo en curso entre dos fechas.
+
+    Cuenta cualquier dia de su duracion y no solo el de apertura: una que
+    empezo el mes pasado y sigue abierta es trabajo de este mes. Las anuladas
+    quedan fuera. `areas` se lee igual que en calendario_de.
+    """
+    zona = timezone.get_current_timezone()
+    # Limites con hora y no __date: en MySQL ese filtro depende de unas
+    # tablas de zonas horarias que el servidor puede no tener cargadas.
+    comienzo = timezone.make_aware(datetime.combine(desde, time.min), zona)
+    final = timezone.make_aware(
+        datetime.combine(hasta + timedelta(days=1), time.min), zona
+    )
+
+    ordenes = (
+        OrdenTrabajoMantenimiento.objects.filter(
+            Q(fecha_cierre__isnull=True) | Q(fecha_cierre__gte=comienzo),
+            clase=ClaseMantenimiento.CORRECTIVO,
+            operario=responsable,
+            fecha_creado__lt=final,
+        )
+        .exclude(estado=EstadoOrdenTrabajo.ANULADA)
+        .select_related("tipo", "area")
+        .prefetch_related("equipos__dispositivo", "tickets__area_destino")
+        .order_by("fecha_creado", "pk")
+    )
+
+    if areas is not None:
+        ordenes = ordenes.filter(area__nombre_unidad__in=areas)
+
+    return ordenes
+
+
+def _dias_de(orden, desde, hasta):
+    """Los dias del rango visible en que la orden estuvo en curso."""
+    primero = timezone.localtime(orden.fecha_creado).date()
+    ultimo = (
+        timezone.localtime(orden.fecha_cierre).date()
+        if orden.fecha_cierre
+        else timezone.localdate()
+    )
+    dia = max(primero, desde)
+
+    while dia <= min(ultimo, hasta):
+        yield dia
+        dia += timedelta(days=1)
+
+
+def _entrada_correctivo(orden, dia, hueco, numero):
+    inicio = datetime.combine(dia, _PRIMER_HUECO) + timedelta(
+        minutes=hueco * _MINUTOS_POR_HUECO
+    )
+    fin = inicio + timedelta(minutes=_MINUTOS_POR_HUECO)
+
+    codigos = ", ".join(fila.dispositivo.codigo for fila in orden.equipos.all())
+    equipo = f"{orden.tipo_nombre} {codigos}".strip()
+    desde = f"{timezone.localtime(orden.fecha_creado):%d/%m/%Y %H:%M}"
+    abierta = orden.esta_abierta
+    rango = (
+        f"En curso desde el {desde}"
+        if abierta
+        else f"Del {desde} al {timezone.localtime(orden.fecha_cierre):%d/%m/%Y %H:%M}"
+    )
+    color = COLOR_CORRECTIVO if abierta else COLOR_REALIZADA
+
+    return {
+        "id": _ID_CORRECTIVO + numero,
+        "title": escape(f"Correctivo · {equipo}"),
+        "subtitle": escape(orden.numero_orden),
+        # El rango de verdad va aqui: la hora de la celda es solo el hueco.
+        "description": escape(rango),
+        "start": _formato(inicio),
+        "end": _formato(fin),
+        "color": color,
+        "borderColor": color,
+        "textColor": COLOR_TEXTO,
+        "icon": None,
+        "iconColor": None,
+        "data": {
+            "orden": orden.pk,
+            "numero": orden.numero_orden,
+            "equipo": equipo,
+            "tickets": [t.numero_ticket for t in orden.tickets.all()],
+            "rango": rango,
+            "abierta": abierta,
+            "pendiente": False,
+            "dia": dia.isoformat(),
+            "url_orden": reverse("orden_trabajo_equipos", args=[orden.pk]),
+        },
+    }
+
+
 def entradas_del_calendario(responsable, desde, hasta, areas=None):
     """Devuelve (entradas, sin_lugar) de una persona entre dos fechas.
 
@@ -133,21 +238,49 @@ def entradas_del_calendario(responsable, desde, hasta, areas=None):
     None no filtra y una tupla vacia no deja pasar nada. Esas visitas no
     son entradas, pero se devuelven para que la lista de pendientes las muestre:
     una visita escondida es trabajo que nadie ve.
+
+    Lleva tambien los correctivos de esa persona, uno por cada dia que
+    estuvieron en curso.
     """
     entradas = []
     sin_lugar = []
 
-    for dia in calendario_de(
-        responsable, desde, hasta, solo_pendientes=False, areas=areas
-    ):
+    correctivos = {}
+    for orden in correctivos_de(responsable, desde, hasta, areas=areas):
+        for fecha in _dias_de(orden, desde, hasta):
+            correctivos.setdefault(fecha, []).append(orden)
+
+    visitas_por_dia = {
+        dia.fecha: dia.visitas
+        for dia in calendario_de(
+            responsable, desde, hasta, solo_pendientes=False, areas=areas
+        )
+    }
+    numero = 0
+
+    for fecha in sorted({*visitas_por_dia, *correctivos}):
         # Lo arrastrado primero: en la vista de mes la celda recorta las
         # entradas sobrantes y lo vencido no debe ser lo que se recorte.
         ordenadas = sorted(
-            dia.visitas,
+            visitas_por_dia.get(fecha, []),
             key=lambda v: (not v.esta_atrasada, v.fecha_original or v.fecha_programada),
         )
 
-        for hueco, visita in enumerate(ordenadas):
+        # Los correctivos van detras de lo vencido y delante de lo demas.
+        vencidas = sum(1 for visita in ordenadas if visita.esta_atrasada)
+        del_dia = (
+            ordenadas[:vencidas] + correctivos.get(fecha, []) + ordenadas[vencidas:]
+        )
+
+        for hueco, visita in enumerate(del_dia):
+            if isinstance(visita, OrdenTrabajoMantenimiento):
+                numero += 1
+                if hueco < _HUECOS_POR_DIA:
+                    entradas.append(
+                        _entrada_correctivo(visita, fecha, hueco, numero)
+                    )
+                continue
+
             if hueco >= _HUECOS_POR_DIA:
                 # Las ya realizadas u omitidas no hay que accionarlas.
                 if visita.esta_pendiente:

@@ -471,14 +471,36 @@ def ordenes_enganchables(ticket):
         OrdenTrabajoMantenimiento.objects.filter(
             estado=EstadoOrdenTrabajo.ABIERTA,
             tipo_id=ticket.dispositivo.tipo_id,
+            area_id=ticket.area_destino_id,
             tickets__fecha_creado__gte=desde,
             tickets__fecha_creado__lte=hasta,
             tickets__dispositivo__asignaciones__fecha_fin__isnull=True,
             tickets__dispositivo__asignaciones__ubicacion_id=abierta.ubicacion_id,
         )
-        .select_related("tipo", "operario")
+        .select_related("tipo", "operario", "area")
         .distinct()
         .order_by("-id")
+    )
+
+
+def _hoja_abierta_del_equipo(dispositivo, area_id):
+    """La orden correctiva en curso que ya atiende ese aparato en esa area.
+
+    Dos solicitudes por la misma averia son un solo trabajo: la segunda se
+    suma a la hoja abierta en vez de levantar otra para el mismo equipo.
+    """
+    return (
+        OrdenTrabajoMantenimiento.objects.select_for_update()
+        .filter(
+            pk__in=EquipoEnOrdenTrabajo.objects.filter(
+                dispositivo=dispositivo
+            ).values("orden_id"),
+            estado=EstadoOrdenTrabajo.ABIERTA,
+            clase=ClaseMantenimiento.CORRECTIVO,
+            area_id=area_id,
+        )
+        .order_by("pk")
+        .first()
     )
 
 
@@ -494,7 +516,13 @@ def aceptar_ticket(ticket, usuario, criticidad=None, orden=None):
     copia que trajo quien llama-; que tenga criticidad, porque sin ella no hay
     como ordenar la cola y la pone quien acepta, que es quien puede juzgar
     cuanto urge; y que tenga equipo registrado, porque sin el no hay a que
-    aparato referirse, y entonces la vista manda a darlo de alta y volver.
+    aparato referirse, y entonces la vista manda a darlo de alta y volver. El
+    trabajo sin equipo (cableado, una puerta) es la excepcion: su orden nace
+    sin tipo y sin filas.
+
+    La orden queda en el area del ticket y a nombre de quien acepta. Si ese
+    aparato ya tiene una hoja correctiva abierta en el area, se suma a ella
+    aunque no se haya elegido: no se abren dos ordenes por la misma averia.
 
     La orden que se reciba -releida tambien con la fila bloqueada, por lo
     mismo que el encargo- se acepta mientras este abierta y sea del mismo
@@ -533,7 +561,7 @@ def aceptar_ticket(ticket, usuario, criticidad=None, orden=None):
                 "criticidad antes de aceptarlo."
             )
 
-        if ticket_actual.dispositivo_id is None:
+        if ticket_actual.dispositivo_id is None and not ticket_actual.sin_equipo:
             raise ValueError(
                 "El equipo de este encargo no está registrado en el "
                 "inventario: regístrelo antes de aceptar, porque la orden de "
@@ -542,7 +570,21 @@ def aceptar_ticket(ticket, usuario, criticidad=None, orden=None):
 
         dispositivo = ticket_actual.dispositivo
 
-        if orden is not None:
+        if orden is not None and dispositivo is None:
+            raise ValueError(
+                "Un trabajo sin equipo lleva su propia orden: no se engancha "
+                "a la de un equipo."
+            )
+
+        if orden is None and dispositivo is not None:
+            # Se bloquea el aparato antes de buscar: dos tecnicos aceptando a
+            # la vez dos solicitudes del mismo equipo no encontrarian hoja
+            # ninguno de los dos, y abririan una cada uno.
+            Dispositivo.objects.select_for_update().get(pk=dispositivo.pk)
+            orden = _hoja_abierta_del_equipo(
+                dispositivo, ticket_actual.area_destino_id
+            )
+        elif orden is not None:
             # La hoja tambien se relee bloqueada, y por el mismo motivo: la
             # copia que trae quien llama se leyo cuando la orden todavia
             # estaba abierta, y entre ese render y este POST alguien pudo
@@ -571,9 +613,15 @@ def aceptar_ticket(ticket, usuario, criticidad=None, orden=None):
 
             if orden.tipo_id != dispositivo.tipo_id:
                 raise ValueError(
-                    f"Esa orden es de {orden.tipo.nombre} y este equipo es "
+                    f"Esa orden es de {orden.tipo_nombre} y este equipo es "
                     f"{dispositivo.tipo.nombre}: no se engancha a una orden "
                     "de otro tipo de equipo, porque una hoja no mezcla tipos."
+                )
+
+            if orden.area_id != ticket_actual.area_destino_id:
+                raise ValueError(
+                    "Esa orden la ejecuta otra área: cada área lleva sus "
+                    "propias órdenes."
                 )
 
             # La pantalla hoy solo ofrece abiertas, pero la regla tiene que
@@ -591,7 +639,9 @@ def aceptar_ticket(ticket, usuario, criticidad=None, orden=None):
 
         if se_abrio:
             orden = OrdenTrabajoMantenimiento(
-                tipo=dispositivo.tipo,
+                tipo=dispositivo.tipo if dispositivo else None,
+                area=ticket_actual.area_destino,
+                desde_ticket=True,
                 # Correctivo: el encargo nace de una falla que alguien
                 # reporto, no de una visita programada.
                 clase=ClaseMantenimiento.CORRECTIVO,
@@ -601,7 +651,7 @@ def aceptar_ticket(ticket, usuario, criticidad=None, orden=None):
                 # y la fecha en que se pidio no es la fecha en que se digito.
                 origen=ticket_actual.origen,
                 fecha_solicitud=ticket_actual.fecha_solicitud,
-                solicitado_por=ticket_actual.solicitado_por,
+                solicitado_por=_quien_pidio(ticket_actual),
                 observaciones=ticket_actual.problema,
                 creado_por=usuario,
             )
@@ -609,11 +659,12 @@ def aceptar_ticket(ticket, usuario, criticidad=None, orden=None):
 
         # El ambiente queda escrito en la fila: si manana trasladan el equipo,
         # la hoja firmada tiene que seguir diciendo donde se atendio.
-        EquipoEnOrdenTrabajo.objects.get_or_create(
-            orden=orden,
-            dispositivo=dispositivo,
-            defaults={"ambiente": _ambiente_de(dispositivo)},
-        )
+        if dispositivo is not None:
+            EquipoEnOrdenTrabajo.objects.get_or_create(
+                orden=orden,
+                dispositivo=dispositivo,
+                defaults={"ambiente": _ambiente_de(dispositivo)},
+            )
 
         if criticidad is not None:
             ticket_actual.criticidad = criticidad
@@ -653,6 +704,15 @@ def aceptar_ticket(ticket, usuario, criticidad=None, orden=None):
             )
 
     return orden
+
+
+def _quien_pidio(ticket):
+    """El nombre de quien pidio, tenga usuario o haya pedido en papel."""
+    if ticket.solicitado_por:
+        return ticket.solicitado_por
+
+    persona = ticket.solicitante
+    return (persona.get_full_name() or persona.username)[:150] if persona else ""
 
 
 def _etiqueta_de_criticidad(valor):
@@ -902,9 +962,8 @@ def sincronizar_con_la_orden(orden, usuario=None):
     `usuario` es quien firma las lineas de la bitacora; sin el se recurre a
     quien cerro la hoja, a su operario o a quien la abrio, porque una linea de
     bitacora sin autor no se puede escribir. Ese respaldo es lo que permite
-    llamarla desde donde no hay peticion: hoy la anulacion de una orden no
-    tiene pantalla -solo se anula desde el admin-, y el dia que la tenga esta
-    es la funcion que hay que llamar ahi, igual que la llama el cierre.
+    llamarla desde donde no hay peticion. La llaman el cierre, la anulacion y
+    el admin.
     """
     if orden.estado == EstadoOrdenTrabajo.CERRADA:
         nuevo_estado = EstadoTicket.RESUELTO
@@ -914,6 +973,8 @@ def sincronizar_con_la_orden(orden, usuario=None):
         motivo = (
             f"Se anuló la orden {orden.numero_orden}: el encargo vuelve a la cola."
         )
+        if orden.motivo_anulacion:
+            motivo = f"{motivo} Motivo: {orden.motivo_anulacion}"
     else:
         return 0
 

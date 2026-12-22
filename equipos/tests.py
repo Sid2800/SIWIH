@@ -1888,11 +1888,16 @@ class OrdenDeTrabajoTests(TestCase):
             OrdenTrabajoBajaDispositivo.PREFIJO,
         )
 
-    def test_el_anio_del_numero_es_el_del_trabajo(self):
-        """Una orden de diciembre digitada en enero sigue siendo de diciembre."""
+    def test_el_anio_del_numero_es_el_del_cierre(self):
+        """El numero se entrega al cerrar: es de la serie de ese anio."""
         orden = self._orden(fecha=datetime.date(2025, 12, 20))
+        self.assertNotIn("-2025-", orden.numero_orden)
 
-        self.assertIn("-2025-", orden.numero_orden)
+        orden.estado = EstadoOrdenTrabajo.CERRADA
+        orden.fecha_cierre = timezone.make_aware(datetime.datetime(2026, 1, 8, 9, 0))
+        orden.save()
+
+        self.assertIn("-2026-", orden.numero_orden)
 
     def test_la_fecha_del_trabajo_no_puede_ser_futura(self):
         with self.assertRaises(ValidationError):
@@ -1956,24 +1961,6 @@ class OrdenDeTrabajoTests(TestCase):
         )
 
         self.assertEqual(fila.minutos, 45)
-
-    def test_el_motor_rechaza_la_misma_actividad_dos_veces(self):
-        orden = self._orden()
-        actividad = actividades_service.registrar_actividad("Limpieza general")
-        ActividadEnOrdenTrabajo.objects.create(
-            orden=orden, actividad=actividad, registrado_por=self.usuario
-        )
-
-        with self.assertRaises(IntegrityError):
-            ActividadEnOrdenTrabajo.objects.bulk_create(
-                [
-                    ActividadEnOrdenTrabajo(
-                        orden=orden,
-                        actividad=actividad,
-                        registrado_por=self.usuario,
-                    )
-                ]
-            )
 
     def test_la_linea_impresa_incluye_el_detalle(self):
         orden = self._orden()
@@ -2183,7 +2170,7 @@ class ActividadesEnLaHojaTests(TestCase):
         respuesta = self._agregar("Limpieza general del equipo")
 
         self.assertEqual(respuesta.status_code, 400)
-        self.assertIn("ya está en esta orden", respuesta.json()["error"])
+        self.assertIn("último paso", respuesta.json()["error"])
 
     def test_las_lineas_conservan_el_orden_en_que_se_trabajo(self):
         self._agregar("Inspeccion externa del equipo")
@@ -6223,7 +6210,7 @@ class ZonaDelSolicitanteTests(TestCase):
         self.assertIsNotNone(ticket.orden_id)
         self.assertRedirects(
             respuesta,
-            reverse("detalle_ticket_equipos", args=[ticket.pk]),
+            reverse("orden_trabajo_equipos", args=[ticket.orden_id]),
             fetch_redirect_response=False,
         )
 
@@ -7316,6 +7303,11 @@ class ReporteTicketsTests(TestCase):
         cls.admin = tecnico("zz_rep_admin", "admin", cls.u_bio)
         cls.auxiliar = User.objects.create_user("zz_rep_aux", password="x")
         cls.dispositivo = _dispositivo_de_prueba(cls.usuario)
+        cls.orden = OrdenTrabajoMantenimiento.objects.create(
+            tipo=cls.dispositivo.tipo,
+            operario=cls.usuario,
+            creado_por=cls.usuario,
+        )
 
         D = datetime.date
         A, M, B = (
@@ -7350,6 +7342,11 @@ class ReporteTicketsTests(TestCase):
             fecha_solicitud=fecha,
             criticidad=criticidad,
             estado=estado,
+            orden=(
+                cls.orden
+                if estado in (EstadoTicket.ACEPTADO, EstadoTicket.RESUELTO)
+                else None
+            ),
             anio=fecha.year,
             correlativo=siguiente_correlativo(fecha.year, area.nombre_unidad),
         )
@@ -7895,3 +7892,293 @@ class CodigoDeEquipoPorAreaTests(TestCase):
             vistos = list(respuesta.context["dispositivos"])
             self.assertIn(equipo, vistos)
             self.assertNotIn(otro, vistos)
+
+
+class OrdenDesdeTicketTests(TestCase):
+    """Del ticket a la orden y de la orden al numero, por la pantalla."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.tecnico = User.objects.create_superuser("zz_odt_tec", password="x")
+        _dar_area(cls.tecnico)
+        cls.otro = User.objects.create_superuser("zz_odt_otro", password="x")
+        _dar_area(cls.otro, "MANTENIMIENTO")
+        cls.solicitante = User.objects.create_user(
+            "zz_odt_sol", password="x", first_name="Ana", last_name="Pineda"
+        )
+        cls.equipo = _dispositivo_de_prueba(cls.tecnico)
+        cls.area = cls.equipo.area
+        cls.u_mantenimiento = Unidad.objects.get(nombre_unidad="MANTENIMIENTO")
+
+    def setUp(self):
+        self.client.force_login(self.tecnico)
+        self.anio = timezone.localdate().year
+
+    def _ticket(self, **cambios):
+        datos = dict(
+            dispositivo=self.equipo,
+            area_destino=self.area,
+            asignado_a=self.tecnico,
+            criticidad=CriticidadDispositivo.ALTA,
+            problema="No enciende",
+            solicitante=self.solicitante,
+            creado_por=self.solicitante,
+            anio=self.anio,
+            correlativo=siguiente_correlativo(self.anio, "BIOMEDICO"),
+        )
+        datos.update(cambios)
+        return TicketMantenimiento.objects.create(**datos)
+
+    def _orden(self, usuario=None, **cambios):
+        usuario = usuario or self.tecnico
+        datos = dict(tipo=self.equipo.tipo, operario=usuario, creado_por=usuario)
+        datos.update(cambios)
+        return OrdenTrabajoMantenimiento.objects.create(**datos)
+
+    def _paso(self, orden, nombre="Se reviso la fuente", detalle=""):
+        return self.client.post(
+            reverse("agregar_actividad_orden_equipos", args=[orden.pk]),
+            {"nombre": nombre, "detalle": detalle},
+        )
+
+    def _cerrar(self, orden):
+        self.client.post(reverse("cerrar_orden_equipos", args=[orden.pk]))
+        orden.refresh_from_db()
+        return orden
+
+    def _llena(self, usuario=None):
+        orden = self._orden(usuario)
+        EquipoEnOrdenTrabajo.objects.create(orden=orden, dispositivo=self.equipo)
+        self._paso(orden)
+        return orden
+
+    # --- numeracion -------------------------------------------------------
+
+    def test_el_primero_en_cerrar_toma_el_primer_numero(self):
+        primera, segunda = self._llena(), self._llena()
+        self.assertEqual(primera.numero_orden, f"OTM-B-P{primera.pk}")
+
+        self.assertEqual(
+            self._cerrar(segunda).numero_orden, f"OTM-B-{self.anio}-00001"
+        )
+        self.assertEqual(
+            self._cerrar(primera).numero_orden, f"OTM-B-{self.anio}-00002"
+        )
+
+    def test_una_anulada_no_gasta_numero(self):
+        anulada, buena = self._llena(), self._llena()
+        self.client.post(
+            reverse("anular_orden_equipos", args=[anulada.pk]), {"motivo": "Duplicada"}
+        )
+        anulada.refresh_from_db()
+
+        self.assertEqual(anulada.estado, EstadoOrdenTrabajo.ANULADA)
+        self.assertFalse(anulada.tiene_numero)
+        self.assertEqual(self._cerrar(buena).correlativo, 1)
+
+    def test_cada_area_lleva_su_serie(self):
+        de_bio = self._cerrar(self._llena())
+        ajena = self._orden(self.otro, estado=EstadoOrdenTrabajo.CERRADA)
+
+        self.assertEqual(de_bio.numero_orden, f"OTM-B-{self.anio}-00001")
+        self.assertEqual(ajena.numero_orden, f"OTM-M-{self.anio}-00001")
+
+    def test_volver_a_guardar_una_cerrada_no_le_cambia_el_numero(self):
+        orden = self._cerrar(self._llena())
+        numero = orden.numero_orden
+        orden.observaciones = "Firmada"
+        orden.save()
+
+        self.assertEqual(orden.numero_orden, numero)
+
+    def test_se_busca_por_numero_provisional_y_por_equipo(self):
+        abierta = self._llena()
+        cerrada = self._cerrar(self._llena())
+        casos = {
+            abierta.numero_orden: [abierta],
+            cerrada.numero_orden: [cerrada],
+            f"OTM-{self.anio}-00001": [cerrada],
+            "00001": [cerrada],
+            self.equipo.codigo: [cerrada, abierta],
+        }
+        for consulta, esperadas in casos.items():
+            respuesta = self.client.get(
+                reverse("listado_ordenes_equipos"), {"q": consulta}
+            )
+            self.assertCountEqual(respuesta.context["ordenes"], esperadas, consulta)
+
+    # --- tiempos ----------------------------------------------------------
+
+    def test_guarda_inicio_y_cierre_aunque_dure_dias(self):
+        orden = self._llena()
+        inicio = timezone.now() - datetime.timedelta(days=2, hours=3)
+        OrdenTrabajoMantenimiento.objects.filter(pk=orden.pk).update(
+            fecha_creado=inicio
+        )
+        self._cerrar(orden)
+
+        self.assertEqual(orden.inicio, inicio)
+        self.assertTrue(orden.duracion_texto.startswith("2 d 3 h"))
+
+    # --- ticket -> orden --------------------------------------------------
+
+    def test_la_orden_nace_con_los_datos_del_ticket(self):
+        ticket = self._ticket()
+        orden = aceptar_ticket(ticket, self.tecnico)
+
+        self.assertEqual(orden.area, self.area)
+        self.assertEqual(orden.operario, self.tecnico)
+        self.assertEqual(orden.solicitado_por, "Ana Pineda")
+        self.assertEqual(orden.observaciones, "No enciende")
+        self.assertEqual(orden.fecha_solicitud, ticket.fecha_solicitud)
+        self.assertEqual(orden.equipos.get().dispositivo, self.equipo)
+
+        respuesta = self.client.get(reverse("orden_trabajo_equipos", args=[orden.pk]))
+        self.assertContains(respuesta, ticket.numero_ticket)
+        self.assertNotContains(respuesta, "data-form-equipo")
+        self.assertNotContains(respuesta, "data-quita-equipo")
+
+    def test_a_la_de_un_ticket_no_se_le_tocan_los_equipos(self):
+        orden = aceptar_ticket(self._ticket(), self.tecnico)
+
+        for ruta, pk in (
+            ("agregar_equipo_orden_equipos", orden.pk),
+            ("quitar_equipo_orden_equipos", orden.equipos.get().pk),
+        ):
+            self.assertEqual(
+                self.client.post(reverse(ruta, args=[pk])).status_code, 400
+            )
+        self.assertEqual(orden.equipos.count(), 1)
+
+    def test_la_abierta_a_mano_si_deja_agregar_equipos(self):
+        respuesta = self.client.get(
+            reverse("orden_trabajo_equipos", args=[self._orden().pk])
+        )
+        self.assertContains(respuesta, "data-form-equipo")
+
+    def test_dos_tickets_del_mismo_equipo_van_a_una_sola_orden(self):
+        primera = aceptar_ticket(self._ticket(), self.tecnico)
+        segunda = aceptar_ticket(self._ticket(), self.tecnico)
+
+        self.assertEqual(primera, segunda)
+        self.assertEqual(OrdenTrabajoMantenimiento.objects.count(), 1)
+        self.assertEqual(primera.equipos.count(), 1)
+
+    def test_no_se_engancha_a_la_orden_de_otra_area(self):
+        ajena = self._orden(self.otro)
+
+        with self.assertRaises(ValueError):
+            aceptar_ticket(self._ticket(), self.tecnico, orden=ajena)
+
+    def test_un_ticket_no_puede_contradecir_a_su_orden(self):
+        for estado, orden in (
+            (EstadoTicket.ACEPTADO, None),
+            (EstadoTicket.PEDIDO, self._orden()),
+        ):
+            with self.assertRaises(ValidationError):
+                self._ticket(estado=estado, orden=orden)
+
+    def test_anular_devuelve_el_ticket_y_se_puede_volver_a_aceptar(self):
+        ticket = self._ticket()
+        orden = aceptar_ticket(ticket, self.tecnico)
+        self.client.post(reverse("anular_orden_equipos", args=[orden.pk]), {})
+        orden.refresh_from_db()
+        self.assertTrue(orden.esta_abierta, "sin motivo no se anula")
+
+        self.client.post(
+            reverse("anular_orden_equipos", args=[orden.pk]), {"motivo": "Ya funciona"}
+        )
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, EstadoTicket.PEDIDO)
+        self.assertIsNone(ticket.orden_id)
+        self.assertNotEqual(aceptar_ticket(ticket, self.tecnico), orden)
+
+    def test_un_trabajo_sin_equipo_se_acepta_y_se_cierra(self):
+        ticket = self._ticket(dispositivo=None, sin_equipo=True)
+        respuesta = self.client.post(
+            reverse("aceptar_ticket_equipos", args=[ticket.pk]), {}
+        )
+        ticket.refresh_from_db()
+        orden = ticket.orden
+        self.assertRedirects(
+            respuesta, reverse("orden_trabajo_equipos", args=[orden.pk])
+        )
+        self._paso(orden, "Se tendio el cableado")
+        self.assertEqual(self._cerrar(orden).correlativo, 1)
+
+        for ruta in ("imprimir_orden_equipos", "orden_pdf_equipos"):
+            self.assertEqual(
+                self.client.get(reverse(ruta, args=[orden.pk])).status_code, 200
+            )
+
+    # --- pasos ------------------------------------------------------------
+
+    def test_los_pasos_se_acumulan_y_se_imprimen_en_orden(self):
+        orden = aceptar_ticket(self._ticket(), self.tecnico)
+        for paso in ("Prueba de encendido", "Cambio de fuente", "Prueba de encendido"):
+            self.assertEqual(self._paso(orden, paso).status_code, 200)
+        self._cerrar(orden)
+
+        texto = self.client.get(
+            reverse("imprimir_orden_equipos", args=[orden.pk])
+        ).content.decode()
+        primero = texto.index("Prueba de encendido")
+        cambio = texto.index("Cambio de fuente")
+        self.assertLess(primero, cambio)
+        self.assertGreater(texto.index("Prueba de encendido", cambio), cambio)
+        self.assertIn(orden.numero_orden, texto)
+
+    # --- calendario -------------------------------------------------------
+
+    def _correctivos(self, desde, hasta):
+        datos = self.client.get(
+            reverse("calendario_entries_equipos"),
+            {"desde": desde.isoformat(), "hasta": hasta.isoformat()},
+        ).json()
+        return [e for e in datos["entries"] if e["data"].get("orden")]
+
+    def test_el_correctivo_ocupa_cada_dia_que_estuvo_en_curso(self):
+        orden = aceptar_ticket(self._ticket(), self.tecnico)
+        hoy = timezone.localdate()
+        dia = datetime.timedelta(days=1)
+        OrdenTrabajoMantenimiento.objects.filter(pk=orden.pk).update(
+            fecha_creado=timezone.now() - 2 * dia
+        )
+
+        dias = [e["data"]["dia"] for e in self._correctivos(hoy - 9 * dia, hoy + 9 * dia)]
+        self.assertEqual(
+            dias, [(hoy - n * dia).isoformat() for n in (2, 1, 0)]
+        )
+
+        # Cerrada ayer, hoy ya no sale.
+        OrdenTrabajoMantenimiento.objects.filter(pk=orden.pk).update(
+            estado=EstadoOrdenTrabajo.CERRADA, fecha_cierre=timezone.now() - dia
+        )
+        self.assertEqual(self._correctivos(hoy, hoy), [])
+        self.assertEqual(len(self._correctivos(hoy - 9 * dia, hoy)), 2)
+
+    def test_ni_preventivos_ni_anulados_salen_como_correctivo(self):
+        hoy = timezone.localdate()
+        self._orden(clase=ClaseMantenimiento.PREVENTIVO)
+        self._orden(
+            clase=ClaseMantenimiento.CORRECTIVO, estado=EstadoOrdenTrabajo.ANULADA
+        )
+        self.assertEqual(self._correctivos(hoy, hoy), [])
+
+    def test_el_calendario_abre_en_el_dia_pedido(self):
+        url = reverse("calendario_mantenimiento_equipos")
+        respuesta = self.client.get(url, {"mes": "2026-03", "dia": "9"})
+        self.assertContains(respuesta, 'data-dia="9"')
+        self.assertContains(
+            self.client.get(url, {"mes": "2026-03", "dia": "99"}), 'data-dia=""'
+        )
+
+    # --- filtros del listado ---------------------------------------------
+
+    def test_el_listado_filtra_sin_boton_de_aplicar(self):
+        respuesta = self.client.get(reverse("listado_dispositivos_equipos"))
+
+        self.assertContains(respuesta, "data-filtros-reactivos")
+        self.assertContains(respuesta, "data-resultados")
+        self.assertContains(respuesta, "Limpiar filtros")
+        self.assertNotContains(respuesta, "Aplicar filtros")

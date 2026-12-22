@@ -377,7 +377,7 @@ def aceptar_ticket_vista(request, ticket_id):
         # El equipo sin registrar no es un error del tecnico sino un paso que
         # falta, y tiene su propio camino. Se distingue por el dato y no por
         # el texto del error.
-        if ticket.dispositivo_id is None:
+        if ticket.dispositivo_id is None and not ticket.sin_equipo:
             return _ir_a_registrar_el_equipo(request, ticket)
 
         messages.error(request, str(error))
@@ -385,11 +385,12 @@ def aceptar_ticket_vista(request, ticket_id):
 
     messages.success(
         request,
-        f"Encargo {ticket.numero_ticket} aceptado. Quedó en la orden "
-        f"{orden.numero_orden}.",
+        f"Encargo {ticket.numero_ticket} aceptado. Esta es su orden, con los "
+        "datos de la solicitud ya puestos.",
     )
 
-    return redirect("detalle_ticket_equipos", ticket_id=ticket.pk)
+    # A la hoja y no de vuelta al ticket: lo que sigue es trabajar en ella.
+    return redirect("orden_trabajo_equipos", orden_id=orden.pk)
 
 
 def _ir_a_registrar_el_equipo(request, ticket):

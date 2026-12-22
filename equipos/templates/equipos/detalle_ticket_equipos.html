@@ -104,7 +104,10 @@ aceptar.
             {% if ticket.orden %}
                 <div class="atencion-tecnica__dato">
                     <dt>Orden de trabajo</dt>
-                    <dd>{{ ticket.orden.numero_orden }}</dd>
+                    <dd>
+                        <a href="{% url 'orden_trabajo_equipos' ticket.orden_id %}">{{ ticket.orden.numero_orden }}</a>
+                        <small>{{ ticket.orden.get_estado_display }}</small>
+                    </dd>
                 </div>
             {% endif %}
 

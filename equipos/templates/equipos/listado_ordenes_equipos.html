@@ -31,7 +31,7 @@
         <div class="equipos-listado__filtros equipos-listado__filtros--tres">
         <input type="search" name="q" value="{{ busqueda }}"
                class="formularioCampo-text"
-               placeholder="Número de orden o tipo de equipo">
+               placeholder="Número de orden, código o tipo de equipo">
 
         <select name="estado" class="formularioCampo-select">
             <option value="">Todos los estados</option>
@@ -78,7 +78,8 @@
             <thead>
                 <tr>
                     <th>Orden</th>
-                    <th>Fecha</th>
+                    <th>Inicio</th>
+                    <th>Cierre</th>
                     <th>Tipo de equipo</th>
                     <th>Clase</th>
                     <th>Equipos</th>
@@ -95,8 +96,9 @@
                                 {{ orden.numero_orden }}
                             </a>
                         </td>
-                        <td data-titulo="Fecha">{{ orden.fecha|date:"d/m/Y" }}</td>
-                        <td data-titulo="Tipo de equipo">{{ orden.tipo.nombre }}</td>
+                        <td data-titulo="Inicio">{{ orden.inicio|date:"d/m/Y H:i" }}</td>
+                        <td data-titulo="Cierre">{{ orden.fecha_cierre|date:"d/m/Y H:i"|default:"—" }}</td>
+                        <td data-titulo="Tipo de equipo">{{ orden.tipo_nombre }}</td>
                         <td data-titulo="Clase">{{ orden.get_clase_display }}</td>
                         <td data-titulo="Equipos">{{ orden.total_equipos }}</td>
                         <td data-titulo="Actividades">{{ orden.total_actividades }}</td>
@@ -107,7 +109,7 @@
                     </tr>
                 {% empty %}
                     <tr>
-                        <td colspan="8" class="equipos-mantenimiento__vacio">
+                        <td colspan="9" class="equipos-mantenimiento__vacio">
                             No hay órdenes que coincidan.
                         </td>
                     </tr>

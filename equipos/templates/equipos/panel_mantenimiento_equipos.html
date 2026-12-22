@@ -179,7 +179,7 @@
                                 </a>
                             </td>
                             <td data-titulo="Fecha">{{ orden.fecha|date:"d/m/Y" }}</td>
-                            <td data-titulo="Tipo">{{ orden.tipo.nombre }}</td>
+                            <td data-titulo="Tipo">{{ orden.tipo_nombre }}</td>
                             <td data-titulo="Clase">{{ orden.get_clase_display }}</td>
                             <td data-titulo="Equipos">{{ orden.total_equipos }}</td>
                             <td data-titulo="Operario">{{ orden.operario.get_full_name|default:orden.operario.username }}</td>

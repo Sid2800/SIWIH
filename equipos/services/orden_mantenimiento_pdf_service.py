@@ -46,8 +46,18 @@ class OrdenMantenimientoPdfService:
         return escape(str(valor or ""))
 
     @staticmethod
-    def _hora(valor):
-        return valor.strftime("%H:%M") if valor else ""
+    def _momento(valor):
+        return timezone.localtime(valor).strftime("%d/%m/%Y %H:%M") if valor else ""
+
+    @classmethod
+    def _tiempos(cls, orden):
+        """Inicio y cierre de la orden, que puede durar varios dias."""
+        texto = f"<b>INICIO:</b> {cls._momento(orden.inicio)}"
+        if orden.fecha_cierre:
+            texto += f" &nbsp;&nbsp; <b>CIERRE:</b> {cls._momento(orden.fecha_cierre)}"
+        if orden.duracion_texto:
+            texto += f" &nbsp;&nbsp; <b>DURACIÓN:</b> {orden.duracion_texto}"
+        return texto
 
     @staticmethod
     def _nombre(usuario):
@@ -90,17 +100,19 @@ class OrdenMantenimientoPdfService:
                 "1",
                 Paragraph(cls._seguro(fila.ambiente), estilos["texto"]),
                 Paragraph(cls._seguro(equipo), estilos["texto"]),
-                cls._hora(fila.hora_inicio),
-                cls._hora(fila.hora_final),
+                Paragraph(fila.inicio_texto.replace(" ", "<br/>"), estilos["texto"]),
+                Paragraph(fila.final_texto.replace(" ", "<br/>"), estilos["texto"]),
                 fecha,
                 Paragraph(cls._seguro(operario), estilos["texto"]),
             ])
 
-        # Filas en blanco para completar a mano lo que falte.
-        for _ in range(max(0, cls.FILAS_MINIMAS - len(filas))):
-            datos.append([""] * 7)
+        # Filas en blanco para completar a mano lo que falte. En la que viene
+        # de un ticket no falta nada: su equipo ya esta puesto.
+        if not orden.desde_ticket:
+            for _ in range(max(0, cls.FILAS_MINIMAS - len(filas))):
+                datos.append([""] * 7)
 
-        proporciones = [0.06, 0.18, 0.27, 0.08, 0.08, 0.12, 0.21]
+        proporciones = [0.075, 0.16, 0.22, 0.125, 0.125, 0.12, 0.175]
         tabla = Table(
             datos,
             colWidths=[ancho * p for p in proporciones],
@@ -149,7 +161,7 @@ class OrdenMantenimientoPdfService:
         """
         equipos = list(
             orden.equipos.select_related(
-                "dispositivo", "dispositivo__marca"
+                "orden", "dispositivo", "dispositivo__marca"
             ).order_by("id")
         )
         actividades = list(
@@ -201,10 +213,15 @@ class OrdenMantenimientoPdfService:
                 f"ORDEN DE TRABAJO - {orden.get_clase_display().upper()}",
                 estilos["titulo"],
             ),
-            Paragraph(f"N.° O.T.: {orden.numero_orden}", estilos["negrita"]),
+            Paragraph(
+                f"N.° O.T.: {orden.numero_orden}"
+                + ("" if orden.tiene_numero else " (provisional: el número se asigna al cerrar)"),
+                estilos["negrita"],
+            ),
+            Paragraph(cls._tiempos(orden), estilos["texto"]),
             Spacer(1, 8),
             Paragraph(
-                f"RELACIÓN DE EQUIPOS: {cls._seguro(orden.tipo.nombre)}", estilos["negrita"]
+                f"RELACIÓN DE EQUIPOS: {cls._seguro(orden.tipo_nombre)}", estilos["negrita"]
             ),
             Spacer(1, 4),
             cls._tabla_equipos(orden, equipos, estilos, ancho),
@@ -229,8 +246,20 @@ class OrdenMantenimientoPdfService:
             ),
         ]
 
-        if orden.origen == OrigenOrdenTrabajo.PAPEL:
-            pedido = f"Solicitud recibida en papel de {cls._seguro(orden.solicitado_por)}"
+        tickets = list(orden.tickets.select_related("area_destino").order_by("pk"))
+        if tickets:
+            numeros = ", ".join(ticket.numero_ticket for ticket in tickets)
+            historia += [
+                Spacer(1, 6),
+                Paragraph(f"<b>TICKET:</b> {numeros}", estilos["texto"]),
+            ]
+
+        if orden.solicitado_por:
+            en_papel = orden.origen == OrigenOrdenTrabajo.PAPEL
+            pedido = (
+                f"Solicitud {'recibida en papel' if en_papel else ''} de "
+                f"{cls._seguro(orden.solicitado_por)}"
+            ).replace("  ", " ")
             if orden.fecha_solicitud:
                 pedido += f" el {orden.fecha_solicitud.strftime('%d/%m/%Y')}"
             historia += [Spacer(1, 6), Paragraph(pedido + ".", estilos["texto"])]

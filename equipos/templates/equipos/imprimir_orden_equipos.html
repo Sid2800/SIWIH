@@ -109,7 +109,24 @@
         <h2>Orden de trabajo — {{ orden.get_clase_display }}</h2>
     </div>
 
-    <p class="relacion">Relación de equipos: {{ orden.tipo.nombre }}</p>
+    {% if not orden.tiene_numero %}
+        <p class="pie">Número provisional: el definitivo se asigna al cerrar la orden.</p>
+    {% endif %}
+    <p class="tiempos">
+        <strong>Inicio:</strong> {{ orden.inicio|date:"d/m/Y H:i" }}
+        {% if orden.fecha_cierre %}
+            &nbsp; <strong>Cierre:</strong> {{ orden.fecha_cierre|date:"d/m/Y H:i" }}
+        {% endif %}
+        {% if orden.duracion_texto %}
+            &nbsp; <strong>Duración:</strong> {{ orden.duracion_texto }}
+        {% endif %}
+        {% if tickets %}
+            &nbsp; <strong>Ticket:</strong>
+            {% for ticket in tickets %}{{ ticket.numero_ticket }}{% if not forloop.last %}, {% endif %}{% endfor %}
+        {% endif %}
+    </p>
+
+    <p class="relacion">Relación de equipos: {{ orden.tipo_nombre }}</p>
 
     <table>
         <thead>
@@ -137,8 +154,8 @@
                             (s/n {{ fila.dispositivo.numero_serie }})
                         {% endif %}
                     </td>
-                    <td>{{ fila.hora_inicio|time:"H:i" }}</td>
-                    <td>{{ fila.hora_final|time:"H:i" }}</td>
+                    <td>{{ fila.inicio_texto }}</td>
+                    <td>{{ fila.final_texto }}</td>
                     <td>{{ orden.fecha|date:"d/m/Y" }}</td>
                     <td>{{ orden.operario.get_full_name|default:orden.operario.username }}</td>
                 </tr>
@@ -146,7 +163,7 @@
 
             {% comment %} El formato en papel reserva un numero fijo de filas. Se rellena
                para que la tabla impresa no quede cortada a media caja. {% endcomment %}
-            {% for _ in filas_en_blanco %}
+            {% if not orden.desde_ticket %}{% for _ in filas_en_blanco %}
                 <tr>
                     <td class="vacia"></td>
                     <td class="vacia"></td>
@@ -156,7 +173,7 @@
                     <td class="vacia"></td>
                     <td class="vacia"></td>
                 </tr>
-            {% endfor %}
+            {% endfor %}{% endif %}
         </tbody>
     </table>
 
@@ -178,9 +195,9 @@
         {{ orden.observaciones }}
     </div>
 
-    {% if orden.origen == 2 %}
+    {% if orden.solicitado_por %}
         <p class="pie">
-            Solicitud recibida en papel de {{ orden.solicitado_por }}
+            Solicitud{% if orden.origen == 2 %} recibida en papel{% endif %} de {{ orden.solicitado_por }}
             {% if orden.fecha_solicitud %}
                 el {{ orden.fecha_solicitud|date:"d/m/Y" }}
             {% endif %}.

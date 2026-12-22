@@ -327,6 +327,11 @@ urlpatterns = [
         name='cerrar_orden_equipos'
     ),
     path(
+        'mantenimiento/ordenes/<int:orden_id>/anular/',
+        views.anular_orden,
+        name='anular_orden_equipos'
+    ),
+    path(
         'mantenimiento/ordenes/<int:orden_id>/imprimir/',
         views.imprimir_orden,
         name='imprimir_orden_equipos'

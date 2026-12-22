@@ -102,6 +102,13 @@ todavía lo usa alguien: una marca que acabó en un equipo de verdad se queda.
 - **Numeración**: cada área lleva su propia serie con su prefijo —
   `TK-B-2026-0001`, `TK-M-2026-0001`, `TK-ST-2026-0001`. Dos áreas pueden
   tener el mismo correlativo el mismo año; el prefijo es lo que los separa.
+- **Órdenes de trabajo**: al aceptar un ticket se abre su orden con el
+  equipo y los datos puestos. Mientras está abierta se llama `OTM-ST-P14`
+  (P de provisional) y recibe `OTM-ST-2026-00006` al cerrarse. Para verlo:
+  abrir dos, cerrar primero la segunda, y anular otra; la anulada no gasta
+  número y su ticket vuelve a la cola.
+- **Correctivos en el calendario**: la orden sale todos los días que estuvo
+  en curso, a nombre de quien la ejecuta.
 - **Trabajo sin equipo**: pidiendo ayuda a Mantenimiento aparece la casilla
   *No es por un equipo*, para cableado, puertas o cielo falso. En Soporte y
   en Biomédico no aparece, porque ahí siempre hay un aparato de por medio.

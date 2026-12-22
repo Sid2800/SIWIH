@@ -54,7 +54,8 @@
     </div>
 
     {# Filtros GET: views.py lee estos parametros y devuelve la tabla paginada. #}
-    <form class="equipos-listado__controles" id="equipos-listado-filtros" method="get">
+    <form class="equipos-listado__controles" id="equipos-listado-filtros" method="get"
+          data-filtros-reactivos>
         <div class="equipos-listado__filtros">
             {% comment %} La categoria es el filtro mas grueso: separa equipo medico de
                informatica o electrico. Incluye los hibridos, asi que un
@@ -146,15 +147,12 @@
                     <i class="bi bi-filter-circle"></i>
                     Limpiar filtros
                 </a>
-                <button class="formularioBotones-boton equipos-listado__boton-filtro"
-                        type="submit">
-                    <i class="bi bi-funnel-fill"></i>
-                    Aplicar filtros
-                </button>
             </div>
         </div>
     </form>
 
+    {# Lo que se repinta al cambiar un filtro: ver filtrosReactivos.js. #}
+    <div data-resultados aria-live="polite">
     {# La tabla recibe objetos ya preparados con asignacion_actual y estado_css. #}
     <div class="equipos-listado__tabla-contenedor">
         <table class="dataTable stripe hover row-border equipos-listado__tabla">
@@ -309,9 +307,11 @@
             </div>
         {% endif %}
     </footer>
+    </div>
 </div>
 {% endblock content %}
 {% block extra_js %}
 <script src="{% static 'core/scripts/equipos/listadoEquipos.js' %}"></script>
+<script src="{% static 'core/scripts/equipos/filtrosReactivos.js' %}"></script>
 <script src="{% static 'core/scripts/equipos/porPagina.js' %}"></script>
 {% endblock extra_js %}

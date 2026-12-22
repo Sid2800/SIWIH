@@ -10504,6 +10504,43 @@ form.equipos-catalogo__buscador {
    flex: 1;
 }
 
+/* Al ser flex, la fila pierde el numero que le pone la lista; se repone para
+   que se lea como una secuencia. */
+.equipos-orden__lista {
+   counter-reset: paso;
+}
+
+.equipos-orden__lista li[data-linea]::before {
+   counter-increment: paso;
+   content: counter(paso) ".";
+   min-width: 2rem;
+   font-weight: 600;
+   color: var(--gris-texto);
+}
+
+/* El boton trae display propio, que le gana al atributo hidden. */
+.equipos-calendario__ver-todas[hidden] {
+   display: none;
+}
+
+.equipos-orden__anular {
+   margin-top: 1.6rem;
+}
+
+.equipos-orden__anular summary {
+   color: var(--rojo);
+   cursor: pointer;
+   font-size: 1.4rem;
+}
+
+.equipos-orden__anular form {
+   display: flex;
+   flex-wrap: wrap;
+   align-items: end;
+   gap: 1.2rem;
+   margin-top: 1rem;
+}
+
 .equipos-orden__quitar {
    background: none;
    border: none;

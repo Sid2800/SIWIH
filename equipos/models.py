@@ -15,7 +15,7 @@ from rrhh.models import Empleado
 
 # Importar el servicio desde el modelo no cierra ningun circulo: el
 # servicio de areas solo mira rrhh, servicio y usuario, nunca este modulo.
-from equipos.services.area_service import prefijo_de_area
+from equipos.services.area_service import prefijo_de_area, unidad_de
 
 # Helpers de normalizacion.
 # Se ejecutan antes de guardar para evitar datos repetidos con espacios,
@@ -2148,6 +2148,43 @@ class VisitaPreventiva(models.Model):
         return f"{self.plan.dispositivo.codigo} - {self.fecha_programada}"
 
 
+class CorrelativoOrden(models.Model):
+    """Ultimo numero de orden entregado por un area en un anio.
+
+    El numero se entrega al CERRAR la orden, no al abrirla: mientras el
+    trabajo sigue en curso no aparta ninguno, y una orden anulada no deja
+    hueco en la serie. La fila se bloquea para que dos cierres simultaneos no
+    reciban el mismo. El area va por nombre, como en CorrelativoTicket.
+    """
+
+    anio = models.PositiveIntegerField()
+    area = models.CharField(max_length=100, default="")
+    ultimo = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "equipo_correlativo_orden"
+        verbose_name = "Correlativo de órdenes"
+        verbose_name_plural = "Correlativos de órdenes"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["anio", "area"],
+                name="equipo_correlativo_orden_unico",
+            ),
+        ]
+
+    @classmethod
+    def siguiente(cls, anio, area):
+        with transaction.atomic():
+            cls.objects.get_or_create(anio=anio, area=area)
+            fila = cls.objects.select_for_update().get(anio=anio, area=area)
+            fila.ultimo += 1
+            fila.save(update_fields=["ultimo"])
+            return fila.ultimo
+
+    def __str__(self):
+        return f"{self.area} {self.anio}: {self.ultimo}"
+
+
 class OrdenTrabajoMantenimiento(models.Model):
     """La hoja de trabajo: un tipo de equipo, varios aparatos, una lista de lo hecho.
 
@@ -2169,9 +2206,31 @@ class OrdenTrabajoMantenimiento(models.Model):
     # misma orden.
     PREFIJO = "OTM"
 
+    # Quien ejecuta: da el prefijo del numero y decide en que listado sale.
+    # No es siempre el area del equipo, porque un ticket se puede reasignar.
+    area = models.ForeignKey(
+        "servicio.Unidad",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="ordenes_mantenimiento_equipos",
+        verbose_name="Área que ejecuta",
+    )
+    # Vacios mientras la orden siga abierta: ver CorrelativoOrden.
+    anio = models.PositiveIntegerField(null=True, blank=True, editable=False)
+    correlativo = models.PositiveIntegerField(null=True, blank=True, editable=False)
+    # La abrio la aceptacion de un ticket. No basta con mirar si tiene
+    # tickets: a una hoja abierta a mano tambien se le puede enganchar uno.
+    desde_ticket = models.BooleanField(default=False, editable=False)
+    motivo_anulacion = models.CharField(
+        max_length=250, blank=True, verbose_name="Motivo de la anulación"
+    )
+    # Vacio solo en los trabajos sin equipo (cableado, una puerta).
     tipo = models.ForeignKey(
         TipoDispositivo,
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
         related_name="ordenes_mantenimiento",
         verbose_name="Tipo de equipo",
     )
@@ -2261,20 +2320,64 @@ class OrdenTrabajoMantenimiento(models.Model):
                 name="bio_orden_operario_fecha_idx",
             ),
         ]
+        constraints = [
+            # Mientras esta abierta el numero es nulo, y los nulos no chocan.
+            models.UniqueConstraint(
+                fields=["anio", "area", "correlativo"],
+                name="equipo_orden_correlativo_unico",
+            ),
+        ]
 
     @property
     def numero_orden(self):
-        """El numero que va en el papel: OTM-2026-00031.
+        """OTM-ST-2026-00006 si ya se cerro; OTM-ST-P14 mientras tanto.
 
-        El anio es el de la fecha del trabajo y no el de hoy: una orden de
-        diciembre que se digita en enero sigue perteneciendo al anio en que se
-        hizo el trabajo.
+        La P es de provisional: identifica la orden en pantalla sin apartar
+        un numero de la serie, que se entrega al cerrar.
         """
         if not self.pk:
             return "SIN ASIGNAR"
 
-        anio = (self.fecha or timezone.localdate()).year
-        return f"{self.PREFIJO}-{anio}-{self.pk:05d}"
+        prefijo = prefijo_de_area(self.area.nombre_unidad if self.area_id else "")
+        partes = [self.PREFIJO, prefijo]
+
+        if self.tiene_numero:
+            partes += [str(self.anio), f"{self.correlativo:05d}"]
+        else:
+            partes.append(f"P{self.pk}")
+
+        return "-".join(parte for parte in partes if parte)
+
+    @property
+    def tiene_numero(self):
+        return self.correlativo is not None
+
+    @property
+    def tipo_nombre(self):
+        return self.tipo.nombre if self.tipo_id else "TRABAJO SIN EQUIPO"
+
+    @property
+    def inicio(self):
+        """Cuando se abrio: es el comienzo del trabajo."""
+        return self.fecha_creado
+
+    @property
+    def duracion_texto(self):
+        """De la apertura al cierre: "2 d 3 h 15 min". Vacio si sigue abierta."""
+        if not self.fecha_cierre or not self.fecha_creado:
+            return ""
+
+        minutos = max(
+            0, int((self.fecha_cierre - self.fecha_creado).total_seconds() // 60)
+        )
+        dias, resto = divmod(minutos, 24 * 60)
+        horas, minutos = divmod(resto, 60)
+        partes = [
+            f"{valor} {unidad}"
+            for valor, unidad in ((dias, "d"), (horas, "h"), (minutos, "min"))
+            if valor
+        ]
+        return " ".join(partes) or "menos de 1 min"
 
     @property
     def esta_abierta(self):
@@ -2302,11 +2405,43 @@ class OrdenTrabajoMantenimiento(models.Model):
             raise ValidationError(errores)
 
     def save(self, *args, **kwargs):
+        """Resuelve el area al crearla y entrega el numero al cerrarla.
+
+        Va aqui y no en la vista de cierre para que ningun otro camino -el
+        admin, un comando- pueda dejar una orden cerrada sin numero.
+        """
+        por_cerrar = (
+            self.estado == EstadoOrdenTrabajo.CERRADA and not self.tiene_numero
+        )
+
+        if self.area_id is None and (self._state.adding or por_cerrar):
+            self.area = unidad_de(self.operario) or unidad_de(self.creado_por)
+
         self.full_clean()
-        return super().save(*args, **kwargs)
+
+        with transaction.atomic():
+            if por_cerrar:
+                self.fecha_cierre = self.fecha_cierre or timezone.now()
+                # El anio es el del cierre, que es cuando se entrega: con el
+                # del trabajo, una orden de diciembre cerrada en enero
+                # meteria un numero en una serie ya terminada.
+                self.anio = timezone.localtime(self.fecha_cierre).year
+                self.correlativo = CorrelativoOrden.siguiente(
+                    self.anio, self.area.nombre_unidad if self.area_id else ""
+                )
+                if kwargs.get("update_fields") is not None:
+                    kwargs["update_fields"] = {
+                        *kwargs["update_fields"],
+                        "area",
+                        "anio",
+                        "correlativo",
+                        "fecha_cierre",
+                    }
+
+            return super().save(*args, **kwargs)
 
     def __str__(self):
-        return f"{self.numero_orden} - {self.tipo.nombre}"
+        return f"{self.numero_orden} - {self.tipo_nombre}"
 
 
 class EquipoEnOrdenTrabajo(models.Model):
@@ -2374,7 +2509,7 @@ class EquipoEnOrdenTrabajo(models.Model):
         if self.orden_id and self.dispositivo_id:
             if self.dispositivo.tipo_id != self.orden.tipo_id:
                 errores["dispositivo"] = (
-                    f"La orden es de {self.orden.tipo.nombre} y este equipo "
+                    f"La orden es de {self.orden.tipo_nombre} y este equipo "
                     f"es {self.dispositivo.tipo.nombre}."
                 )
 
@@ -2395,6 +2530,27 @@ class EquipoEnOrdenTrabajo(models.Model):
         final = self.hora_final.hour * 60 + self.hora_final.minute
 
         return final - inicio
+
+    def _momento(self, hora, de_la_orden):
+        """La hora escrita en la fila; si no hay, la de la orden.
+
+        Solo en las que vienen de un ticket: ahi nadie escribe horas por
+        equipo, y la apertura y el cierre son el trabajo. Lleva la fecha
+        porque puede durar varios dias.
+        """
+        if hora:
+            return f"{hora:%H:%M}"
+        if self.hora_inicio or not (self.orden.desde_ticket and de_la_orden):
+            return ""
+        return f"{timezone.localtime(de_la_orden):%d/%m/%Y %H:%M}"
+
+    @property
+    def inicio_texto(self):
+        return self._momento(self.hora_inicio, self.orden.fecha_creado)
+
+    @property
+    def final_texto(self):
+        return self._momento(self.hora_final, self.orden.fecha_cierre)
 
     def __str__(self):
         return f"{self.orden.numero_orden} - {self.dispositivo.codigo}"
@@ -2440,16 +2596,9 @@ class ActividadEnOrdenTrabajo(models.Model):
         db_table = "equipo_orden_trabajo_actividad"
         verbose_name = "Actividad realizada"
         verbose_name_plural = "Actividades realizadas"
+        # Sin unicidad a proposito: es una secuencia, y un mismo paso puede
+        # repetirse (se prueba, se cambia la pieza y se vuelve a probar).
         ordering = ["posicion", "id"]
-        constraints = [
-            # La misma actividad no se escribe dos veces en la misma hoja. Si
-            # de verdad se repitio -se limpio al principio y al final- lo que
-            # cambia es el detalle, y eso va en una sola linea.
-            models.UniqueConstraint(
-                fields=["orden", "actividad"],
-                name="equipo_orden_actividad_unica",
-            ),
-        ]
 
     def clean(self):
         self.detalle = (self.detalle or "").strip()
@@ -2703,6 +2852,14 @@ class TicketMantenimiento(models.Model):
 
         if self.fecha_solicitud and self.fecha_solicitud > timezone.localdate():
             errores["fecha_solicitud"] = "La fecha de la solicitud no puede ser futura."
+
+        # El ticket y su orden no se pueden contradecir: aceptado o resuelto
+        # significa que hay una hoja, y en cualquier otro estado no la hay.
+        con_hoja = self.estado in (EstadoTicket.ACEPTADO, EstadoTicket.RESUELTO)
+        if con_hoja and self.orden_id is None:
+            errores["orden"] = "Un ticket aceptado necesita su orden de trabajo."
+        elif not con_hoja and self.orden_id is not None:
+            errores["orden"] = "Este ticket no está aceptado: no lleva orden."
 
         if self.estado == EstadoTicket.RECHAZADO and not (
             self.motivo_rechazo or ""

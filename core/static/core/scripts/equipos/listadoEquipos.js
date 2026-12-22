@@ -1,10 +1,21 @@
-document.addEventListener('DOMContentLoaded', function () {
-    // Django resuelve filtros y paginacion. DataTables solo adapta columnas.
-    const tabla = document.querySelector('.equipos-listado__tabla');
-    const hayEquipos = tabla && tabla.querySelector('.equipos-listado__fila');
+(function () {
+    'use strict';
 
-    if (hayEquipos && window.jQuery && $.fn && $.fn.DataTable) {
-        const tablaDatos = $(tabla).DataTable({
+    let tablaDatos = null;
+    let recalculoPendiente = null;
+
+    function prepararTabla() {
+        // Django resuelve filtros y paginacion. DataTables solo adapta columnas.
+        const tabla = document.querySelector('.equipos-listado__tabla');
+        const hayEquipos = tabla && tabla.querySelector('.equipos-listado__fila');
+
+        tablaDatos = null;
+
+        if (!hayEquipos || !window.jQuery || !$.fn || !$.fn.DataTable) {
+            return;
+        }
+
+        tablaDatos = $(tabla).DataTable({
             responsive: true,
             paging: false,
             searching: false,
@@ -27,42 +38,51 @@ document.addEventListener('DOMContentLoaded', function () {
                 zeroRecords: 'No hay equipos que mostrar'
             }
         });
-
-        let recalculoPendiente;
-
-        function recalcularTabla() {
-            clearTimeout(recalculoPendiente);
-            recalculoPendiente = setTimeout(function () {
-                tablaDatos.columns.adjust().responsive.recalc();
-            }, 150);
-        }
-
-        window.addEventListener('resize', recalcularTabla);
-        window.addEventListener('orientationchange', recalcularTabla);
     }
 
-    const menusAcciones = document.querySelectorAll(
-        '.equipos-listado__acciones-menu'
-    );
-    const filasEditables = document.querySelectorAll(
-        '.equipos-listado__fila--editable[data-edit-url]'
-    );
+    function recalcularTabla() {
+        clearTimeout(recalculoPendiente);
+        recalculoPendiente = setTimeout(function () {
+            if (tablaDatos) {
+                tablaDatos.columns.adjust().responsive.recalc();
+            }
+        }, 150);
+    }
 
     function cerrarMenus(excepto) {
-        menusAcciones.forEach(function (menu) {
-            if (menu !== excepto) {
-                menu.removeAttribute('open');
+        document.querySelectorAll('.equipos-listado__acciones-menu').forEach(
+            function (menu) {
+                if (menu !== excepto) {
+                    menu.removeAttribute('open');
+                }
             }
-        });
+        );
     }
 
-    menusAcciones.forEach(function (menu) {
-        menu.addEventListener('toggle', function () {
-            if (menu.open) {
-                cerrarMenus(menu);
-            }
-        });
+    document.addEventListener('DOMContentLoaded', prepararTabla);
+
+    // Al filtrar cambia la tabla entera: la vieja se suelta antes de quitarla
+    // y se prepara la que llega. Lo demas se escucha en el documento, que no
+    // cambia.
+    document.addEventListener('equipos:antes-de-resultados', function () {
+        if (tablaDatos) {
+            tablaDatos.destroy();
+            tablaDatos = null;
+        }
     });
+    document.addEventListener('equipos:resultados', prepararTabla);
+
+    window.addEventListener('resize', recalcularTabla);
+    window.addEventListener('orientationchange', recalcularTabla);
+
+    // "toggle" no burbujea; en captura si llega al documento.
+    document.addEventListener('toggle', function (event) {
+        const menu = event.target;
+
+        if (menu.matches && menu.matches('.equipos-listado__acciones-menu') && menu.open) {
+            cerrarMenus(menu);
+        }
+    }, true);
 
     document.addEventListener('click', function (event) {
         if (!event.target.closest('.equipos-listado__acciones-menu')) {
@@ -76,16 +96,18 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     });
 
-    filasEditables.forEach(function (fila) {
-        fila.addEventListener('dblclick', function (event) {
-            if (event.target.closest(
-                'a, button, input, select, textarea, summary, details, label, '
-                + '.equipos-listado__acciones-menu, .equipos-listado__acciones'
-            )) {
-                return;
-            }
+    document.addEventListener('dblclick', function (event) {
+        const fila = event.target.closest(
+            '.equipos-listado__fila--editable[data-edit-url]'
+        );
 
-            window.location.href = fila.dataset.editUrl;
-        });
+        if (!fila || event.target.closest(
+            'a, button, input, select, textarea, summary, details, label, '
+            + '.equipos-listado__acciones-menu, .equipos-listado__acciones'
+        )) {
+            return;
+        }
+
+        window.location.href = fila.dataset.editUrl;
     });
-});
+}());

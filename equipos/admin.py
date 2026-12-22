@@ -1,4 +1,6 @@
 from django.contrib import admin
+from django.db import transaction
+from django.utils import timezone
 
 from .models import (
     ActividadEnOrdenTrabajo,
@@ -24,6 +26,7 @@ from .models import (
     UbicacionFisica,
     VisitaPreventiva,
 )
+from .services.ticket_service import sincronizar_con_la_orden
 
 
 # Catalogos base del modulo. El admin queda como respaldo administrativo;
@@ -368,12 +371,28 @@ class OrdenTrabajoMantenimientoAdmin(admin.ModelAdmin):
     search_fields = ("tipo__nombre", "solicitado_por")
     date_hierarchy = "fecha"
     autocomplete_fields = ("tipo", "operario", "jefe_servicio", "creado_por")
-    readonly_fields = ("fecha_creado", "fecha_cierre", "cerrada_por")
+    readonly_fields = (
+        "anio",
+        "correlativo",
+        "desde_ticket",
+        "fecha_creado",
+        "fecha_cierre",
+        "cerrada_por",
+    )
     inlines = (EquipoEnOrdenInline, ActividadEnOrdenInline)
 
     @admin.display(description="Orden")
     def numero_orden(self, orden):
         return orden.numero_orden
+
+    def save_model(self, request, obj, form, change):
+        """Cerrar o anular desde aqui mueve tambien los tickets de la orden."""
+        with transaction.atomic():
+            if not obj.esta_abierta and obj.cerrada_por_id is None:
+                obj.cerrada_por = request.user
+                obj.fecha_cierre = obj.fecha_cierre or timezone.now()
+            super().save_model(request, obj, form, change)
+            sincronizar_con_la_orden(obj, usuario=request.user)
 
 
 # Los encargos y su bitacora. El modulo tiene sus propias pantallas para

@@ -187,15 +187,18 @@ def puede_ver_calendario_de(user, otro):
 
 
 def puede_actuar_sobre_orden(user, orden):
-    """Abrir o tocar una orden: la de su area, o la que abrio.
+    """Abrir o tocar una orden: la de su area, la que abrio o la que ejecuta.
 
     Es la misma regla con que el listado decide que ordenes mostrar, para que
-    nadie reciba un 403 sobre una orden que ve en su propia lista. La orden
-    recien creada no tiene equipos y por tanto no tiene area; por eso quien la
-    abrio entra, o quedaria fuera de la pantalla a la que se le redirige.
+    nadie reciba un 403 sobre una orden que ve en su propia lista. Manda el
+    area que ejecuta; la de los equipos solo cuenta en las ordenes viejas que
+    no la tienen anotada.
     """
-    if orden.creado_por_id == user.pk:
+    if user.pk in (orden.creado_por_id, orden.operario_id):
         return True
+
+    if orden.area_id is not None:
+        return orden.area.nombre_unidad in areas_visibles(user)
 
     return orden.equipos.filter(
         dispositivo__area__nombre_unidad__in=areas_visibles(user)

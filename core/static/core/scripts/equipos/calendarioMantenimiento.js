@@ -27,11 +27,25 @@
     let fechaActual = fechaInicial(pagina.dataset.mes);
     let pendiente = 0;
 
+    // Filtros de anio, mes y dia. Sin dia elegido se listan los trabajos de
+    // todo el mes.
+    const filtroAnio = pagina.querySelector('[data-filtro-anio]');
+    const filtroMes = pagina.querySelector('[data-filtro-mes]');
+    const filtroDia = pagina.querySelector('[data-filtro-dia]');
+    let diaElegido = Number(pagina.dataset.dia) || null;
+    let desdeFiltro = false;
+    let ultimasEntradas = [];
+    let ultimasSinLugar = [];
+
     function fechaInicial(mes) {
         const partes = String(mes || '').split('-');
 
         if (partes.length === 2 && Number(partes[0]) && Number(partes[1])) {
-            return new Date(Number(partes[0]), Number(partes[1]) - 1, 1);
+            return new Date(
+                Number(partes[0]),
+                Number(partes[1]) - 1,
+                Number(pagina.dataset.dia) || 1
+            );
         }
 
         return new Date();
@@ -197,7 +211,10 @@
         // Las que no caben en la rejilla igual se pueden accionar desde aqui.
         const pendientes = entradas
             .concat((sinLugar || []).map(function (datos) { return { data: datos }; }))
-            .filter(function (entrada) { return entrada.data.pendiente; });
+            .filter(function (entrada) {
+                return entrada.data.pendiente &&
+                    enPeriodo(entrada.data.fecha_programada);
+            });
 
         // El mes viene entero del servidor, de modo que el recorte se hace
         // aqui. Son las mismas filas por pagina que elige el selector: una
@@ -241,6 +258,141 @@
         }
     }
 
+    /* Dice si una fecha ISO cae en el dia elegido o, sin dia, en el mes. */
+    function enPeriodo(isoTexto) {
+        const delMes = iso(fechaActual).slice(0, 7);
+
+        return diaElegido
+            ? isoTexto === delMes + '-' + String(diaElegido).padStart(2, '0')
+            : isoTexto.slice(0, 7) === delMes;
+    }
+
+    /* Una fila por orden, aunque ocupe varios dias del calendario. */
+    function pintarCorrectivos(entradas) {
+        const listaCorrectivos = pagina.querySelector('[data-correctivos]');
+        const vacio = pagina.querySelector('[data-correctivos-vacio]');
+        const vistas = new Set();
+
+        listaCorrectivos.replaceChildren();
+
+        entradas.forEach(function (entrada) {
+            const datos = entrada.data;
+
+            if (!datos.orden || vistas.has(datos.orden) || !enPeriodo(datos.dia)) {
+                return;
+            }
+
+            vistas.add(datos.orden);
+
+            const item = document.createElement('li');
+            item.className = 'equipos-calendario__visita';
+
+            const texto = document.createElement('div');
+            texto.className = 'equipos-calendario__visita-datos';
+
+            const enlace = document.createElement('a');
+            enlace.href = datos.url_orden;
+            enlace.textContent = datos.numero;
+            texto.appendChild(enlace);
+
+            [datos.equipo, datos.rango].concat(datos.tickets).forEach(function (dato) {
+                const trozo = document.createElement('span');
+                trozo.textContent = dato;
+                texto.appendChild(trozo);
+            });
+            item.appendChild(texto);
+
+            const estado = document.createElement('span');
+            estado.className = 'equipos-calendario__estado';
+            estado.textContent = datos.abierta ? 'En curso' : 'Cerrada';
+            item.appendChild(estado);
+
+            listaCorrectivos.appendChild(item);
+        });
+
+        vacio.hidden = vistas.size > 0;
+    }
+
+    function pintarListas() {
+        const dia = iso(fechaActual).slice(0, 7) + '-' +
+            String(diaElegido || 1).padStart(2, '0');
+
+        pagina.querySelectorAll('[data-periodo]').forEach(function (hueco) {
+            hueco.textContent = diaElegido ? 'del ' + fechaLegible(dia) : 'del mes';
+        });
+        pintarCorrectivos(ultimasEntradas);
+        pintarLista(ultimasEntradas, ultimasSinLugar);
+    }
+
+    /* Pone los selectores, y lo que viaja al servidor, en el mes que se ve. */
+    function reflejarFecha() {
+        const anio = String(fechaActual.getFullYear());
+        const mes = String(fechaActual.getMonth() + 1);
+        const dias = new Date(
+            fechaActual.getFullYear(), fechaActual.getMonth() + 1, 0
+        ).getDate();
+
+        // Con las flechas se puede llegar a un anio que la lista no trae.
+        if (!filtroAnio.querySelector('option[value="' + anio + '"]')) {
+            filtroAnio.add(new Option(anio, anio));
+        }
+
+        filtroAnio.value = anio;
+        filtroMes.value = mes;
+
+        if (diaElegido > dias) {
+            diaElegido = null;
+        }
+
+        filtroDia.replaceChildren(new Option('Todo el mes', ''));
+        for (let dia = 1; dia <= dias; dia += 1) {
+            filtroDia.add(new Option(String(dia), String(dia)));
+        }
+        filtroDia.value = diaElegido ? String(diaElegido) : '';
+
+        const vigentes = {
+            mes: iso(fechaActual).slice(0, 7),
+            dia: diaElegido ? String(diaElegido) : ''
+        };
+        const parametros = new URLSearchParams(window.location.search);
+
+        Object.keys(vigentes).forEach(function (clave) {
+            if (vigentes[clave]) {
+                parametros.set(clave, vigentes[clave]);
+            } else {
+                parametros.delete(clave);
+            }
+
+            // Cambiar de responsable o de filas por pagina recarga la
+            // pantalla: tiene que volver a este mismo mes.
+            pagina.querySelectorAll('form').forEach(function (formulario) {
+                let campo = formulario.querySelector('input[name=' + clave + ']');
+
+                if (!campo) {
+                    campo = document.createElement('input');
+                    campo.type = 'hidden';
+                    campo.name = clave;
+                    formulario.appendChild(campo);
+                }
+                campo.value = vigentes[clave];
+            });
+        });
+        window.history.replaceState(null, '', '?' + parametros);
+    }
+
+    function irALaFecha() {
+        const anio = Number(filtroAnio.value);
+        const mes = Number(filtroMes.value);
+        const ultimo = new Date(anio, mes, 0).getDate();
+
+        diaElegido = filtroDia.value
+            ? Math.min(Number(filtroDia.value), ultimo)
+            : null;
+        desdeFiltro = true;
+        calendario.cambiarFecha(new Date(anio, mes - 1, diaElegido || 1));
+        desdeFiltro = false;
+    }
+
     async function cargar() {
         // Si el usuario cambia de mes antes de que llegue la respuesta, solo
         // vale la ultima: una respuesta tardia pisaria el mes nuevo.
@@ -269,7 +421,9 @@
 
             calendario.cambiarEntries(datos.entries);
             calendario.actualizar();
-            pintarLista(datos.entries, datos.sin_lugar);
+            ultimasEntradas = datos.entries;
+            ultimasSinLugar = datos.sin_lugar;
+            pintarListas();
 
             avisar(
                 datos.total_sin_lugar
@@ -307,13 +461,27 @@
 
             fechaActual = fecha;
 
+            // Con las flechas se vuelve a ver el mes entero.
+            if (!desdeFiltro) {
+                diaElegido = null;
+            }
+
+            reflejarFecha();
+
             if (cambioDeMes) {
                 cargar();
+            } else {
+                pintarListas();
             }
         },
         onRefresh: cargar
     });
 
+    [filtroAnio, filtroMes, filtroDia].forEach(function (filtro) {
+        filtro.addEventListener('change', irALaFecha);
+    });
+
+    reflejarFecha();
     cargar();
 
     pagina.addEventListener('change', async function (evento) {

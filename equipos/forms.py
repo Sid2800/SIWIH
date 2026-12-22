@@ -2102,6 +2102,8 @@ class OrdenTrabajoForm(forms.ModelForm):
             activo=True
         ).select_related("categoria")
         self.fields["tipo"].empty_label = "Seleccione el tipo de equipo"
+        # En la base puede ir vacio, pero solo para un ticket sin equipo.
+        self.fields["tipo"].required = True
 
         self.fields["operario"].queryset = usuarios_de_mantenimiento()
         self.fields["operario"].label_from_instance = _nombre_de_usuario
@@ -2779,8 +2781,9 @@ class AceptarTicketForm(forms.Form):
             OrdenTrabajoMantenimiento.objects.filter(
                 estado=EstadoOrdenTrabajo.ABIERTA,
                 tipo_id=ticket.dispositivo.tipo_id,
+                area_id=ticket.area_destino_id,
             )
-            .select_related("tipo")
+            .select_related("tipo", "area")
             .order_by("-id")
         )
         self.fields["orden"].label_from_instance = (
@@ -2846,7 +2849,7 @@ class ReasignarTicketForm(forms.Form):
 
 def _nombre_de_orden(orden, es_de_la_misma_salida):
     """Como se lee una hoja en el desplegable, marcando la de la misma salida."""
-    texto = f"{orden.numero_orden} · {orden.tipo.nombre} · {orden.fecha:%d/%m/%Y}"
+    texto = f"{orden.numero_orden} · {orden.tipo_nombre} · {orden.fecha:%d/%m/%Y}"
 
     if es_de_la_misma_salida:
         texto = f"{texto} · misma salida"

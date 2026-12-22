@@ -13,6 +13,7 @@ compite.
 """
 
 import json
+import re
 from datetime import date, timedelta
 
 from django.contrib import messages
@@ -59,7 +60,7 @@ from .models import (
 )
 from .permisos import areas_visibles, puede_ver_calendario_de
 from .services import actividades_service
-from .services.area_service import usuarios_en_areas
+from .services.area_service import PREFIJO_POR_AREA, usuarios_en_areas
 from .services.calendario_entries_service import entradas_del_calendario
 from .services.calendario_service import (
     arrastrar_pendientes,
@@ -83,19 +84,24 @@ DIAS_DE_HORIZONTE_DEL_PANEL = 14
 
 
 def _ordenes_de_las_areas(ordenes, areas, usuario):
-    """Deja las ordenes con algun equipo de las areas, o abiertas por el usuario.
+    """Deja las ordenes que ejecutan esas areas, y las del propio usuario.
 
-    Se filtra con una subconsulta y no con un join sobre `equipos`: el join
+    El area de los equipos solo se mira en las ordenes viejas que no tienen
+    anotada la suya: es la misma regla de puede_actuar_sobre_orden. Se filtra con una subconsulta y no con un join sobre `equipos`: el join
     se compartiria con el Count de total_equipos y esa cuenta saldria
-    recortada. Una orden recien creada y todavia sin equipos no tiene area;
-    se deja ver a quien la abrio para que no desaparezca antes de llenarla.
+    recortada.
     """
     de_las_areas = EquipoEnOrdenTrabajo.objects.filter(
         orden=OuterRef("pk"),
         dispositivo__area__nombre_unidad__in=areas,
     )
 
-    return ordenes.filter(Exists(de_las_areas) | Q(creado_por=usuario))
+    return ordenes.filter(
+        Q(area__nombre_unidad__in=areas)
+        | (Q(area__isnull=True) & Exists(de_las_areas))
+        | Q(creado_por=usuario)
+        | Q(operario=usuario)
+    )
 
 
 def _cuerpo_json(request):
@@ -158,7 +164,7 @@ def panel_mantenimiento(request):
 
     abiertas = (
         OrdenTrabajoMantenimiento.objects.filter(estado=EstadoOrdenTrabajo.ABIERTA)
-        .select_related("tipo", "operario")
+        .select_related("tipo", "operario", "area")
         .annotate(total_equipos=Count("equipos", distinct=True))
         .order_by("fecha")
     )
@@ -255,6 +261,18 @@ def _mes_pedido(request, hoy):
     return hoy.replace(day=1)
 
 
+MESES = [
+    (1, "Enero"), (2, "Febrero"), (3, "Marzo"), (4, "Abril"),
+    (5, "Mayo"), (6, "Junio"), (7, "Julio"), (8, "Agosto"),
+    (9, "Septiembre"), (10, "Octubre"), (11, "Noviembre"), (12, "Diciembre"),
+]
+
+
+def _anios_del_calendario(hoy, primero):
+    """De cinco anios atras a dos adelante, que es hasta donde se programa."""
+    return sorted({*range(hoy.year - 5, hoy.year + 3), primero.year})
+
+
 def _mes_vecino(primero, pasos):
     """El dia 1 del mes anterior o siguiente."""
     total = primero.month - 1 + pasos
@@ -308,6 +326,10 @@ def calendario_mantenimiento(request):
     arrastrar_pendientes(hoy)
     primero = _mes_pedido(request, hoy)
 
+    # El dia es opcional: sin el se ve el mes entero.
+    dia = (request.GET.get("dia") or "").strip()
+    dia = dia if dia.isdigit() and 1 <= int(dia) <= 31 else ""
+
     areas = areas_visibles(request.user)
     elegido, responsables = _responsable_del_calendario(request, areas)
 
@@ -334,6 +356,9 @@ def calendario_mantenimiento(request):
             "titulo": "Calendario de mantenimiento",
             "hoy": hoy,
             "mes": primero,
+            "dia": dia,
+            "anios": _anios_del_calendario(hoy, primero),
+            "meses": MESES,
             "responsable_elegido": elegido,
             "responsables": responsables,
             "atrasadas": bloque_atrasadas["pagina"].object_list,
@@ -608,6 +633,7 @@ def realizar_visita(request, visita_id):
                 if orden is None:
                     orden = OrdenTrabajoMantenimiento(
                         tipo=dispositivo.tipo,
+                        area=dispositivo.area,
                         clase=ClaseMantenimiento.PREVENTIVO,
                         fecha=fecha,
                         operario=visita.plan.responsable,
@@ -694,7 +720,7 @@ def _ambiente_de(dispositivo):
 def listado_ordenes(request):
     """Las hojas de trabajo, de la mas reciente a la mas antigua."""
     ordenes = (
-        OrdenTrabajoMantenimiento.objects.select_related("tipo", "operario")
+        OrdenTrabajoMantenimiento.objects.select_related("tipo", "operario", "area")
         .annotate(
             total_equipos=Count("equipos", distinct=True),
             total_actividades=Count("actividades", distinct=True),
@@ -710,14 +736,37 @@ def listado_ordenes(request):
     clase = (request.GET.get("clase") or "").strip()
 
     if busqueda:
-        # Se busca por numero de orden y por tipo. El numero que la gente
-        # tiene en la mano es "OTM-2026-00031" o simplemente "31", asi que se
-        # acepta tanto el id como el texto del tipo.
-        solo_digitos = "".join(c for c in busqueda if c.isdigit())
-        filtro = Q(tipo__nombre__icontains=busqueda)
+        # Por tipo, por equipo y por numero: "OTM-ST-2026-00031", "31", o
+        # "P14" para una que sigue abierta. Tambien vale el numero viejo sin
+        # area, que es el que llevan las hojas ya impresas.
+        filtro = Q(tipo__nombre__icontains=busqueda) | Q(
+            pk__in=EquipoEnOrdenTrabajo.objects.filter(
+                dispositivo__codigo__icontains=busqueda
+            ).values("orden_id")
+        )
+        numero = re.fullmatch(
+            r"(?:OTM-)?(?:([A-Z]{1,3})-)??(?:(P)(\d{1,9})|(?:(\d{4})-)?(\d{1,9}))",
+            busqueda.upper(),
+        )
 
-        if solo_digitos:
-            filtro |= Q(pk=int(solo_digitos))
+        if numero:
+            letras, provisional, referencia, anio, correlativo = numero.groups()
+
+            if provisional:
+                de_numero = Q(pk=int(referencia), correlativo__isnull=True)
+            else:
+                de_numero = Q(correlativo=int(correlativo))
+                if anio:
+                    de_numero &= Q(anio=int(anio))
+            if letras:
+                de_numero &= Q(
+                    area__nombre_unidad__in=[
+                        nombre
+                        for nombre, prefijo in PREFIJO_POR_AREA.items()
+                        if prefijo == letras
+                    ]
+                )
+            filtro |= de_numero
 
         ordenes = ordenes.filter(filtro)
 
@@ -789,8 +838,15 @@ def _contexto_de_la_orden(orden, request):
     """Todo lo que la hoja necesita mostrar, en una sola consulta por bloque."""
     equipos = (
         orden.equipos.select_related(
-            "dispositivo", "dispositivo__marca", "dispositivo__modelo"
+            "orden",
+            "dispositivo",
+            "dispositivo__tipo",
+            "dispositivo__marca",
+            "dispositivo__modelo",
         ).order_by("id")
+    )
+    tickets = list(
+        orden.tickets.select_related("area_destino", "solicitante").order_by("pk")
     )
 
     actividades = orden.actividades.select_related("actividad").order_by(
@@ -803,12 +859,24 @@ def _contexto_de_la_orden(orden, request):
         "orden": orden,
         "equipos": equipos,
         "actividades": actividades,
-        "form_equipo": EquipoEnOrdenForm(orden=orden, usuario=request.user),
+        "tickets": tickets,
+        # El equipo de un ticket ya viene puesto: agregar a mano es solo para
+        # las hojas que se abrieron a mano.
+        "puede_agregar_equipos": orden.esta_abierta and not orden.desde_ticket,
+        "equipos_de_tickets": {t.dispositivo_id for t in tickets},
+        "form_equipo": (
+            None
+            if orden.desde_ticket
+            else EquipoEnOrdenForm(orden=orden, usuario=request.user)
+        ),
+        "tiene_visitas": orden.visitas.exists(),
         "form_actividad": ActividadEnOrdenForm(),
         # Lo que normalmente se le hace a este tipo, para poder elegir en vez
         # de escribir. Se ofrece, no se precarga: nadie debe acabar firmando
         # una tarea que no hizo.
-        "habituales": actividades_service.habituales_del_tipo(orden.tipo),
+        "habituales": (
+            actividades_service.habituales_del_tipo(orden.tipo) if orden.tipo else []
+        ),
         "total_minutos": sum(minutos) if minutos else None,
         "puede_editar": orden.esta_abierta,
     }
@@ -821,7 +889,7 @@ def orden_trabajo(request, orden_id):
     """La hoja: cabecera, equipos atendidos y lo que se hizo."""
     orden = get_object_or_404(
         OrdenTrabajoMantenimiento.objects.select_related(
-            "tipo", "operario", "jefe_servicio", "creado_por"
+            "tipo", "operario", "area", "jefe_servicio", "creado_por", "cerrada_por"
         ),
         pk=orden_id,
     )
@@ -845,6 +913,17 @@ def agregar_equipo_orden(request, orden_id):
     if not orden.esta_abierta:
         return JsonResponse(
             {"error": "La orden está cerrada: ya no admite cambios."}, status=400
+        )
+
+    if orden.desde_ticket:
+        return JsonResponse(
+            {
+                "error": (
+                    "Esta orden viene de un ticket y su equipo ya está puesto. "
+                    "Para atender otro, abra una orden nueva."
+                )
+            },
+            status=400,
         )
 
     formulario = EquipoEnOrdenForm(request.POST, orden=orden, usuario=request.user)
@@ -893,6 +972,18 @@ def quitar_equipo_orden(request, fila_id):
     if not fila.orden.esta_abierta:
         return JsonResponse(
             {"error": "La orden está cerrada: ya no admite cambios."}, status=400
+        )
+
+    # Sin su equipo, la hoja dejaria de responder por lo que se pidio.
+    if fila.orden.tickets.filter(dispositivo_id=fila.dispositivo_id).exists():
+        return JsonResponse(
+            {
+                "error": (
+                    "Ese equipo es el del ticket. Si no se va a atender, "
+                    "anule la orden y el ticket vuelve a la cola."
+                )
+            },
+            status=400,
         )
 
     # Una visita preventiva apuntando a esta orden se queda sin el equipo que
@@ -949,26 +1040,31 @@ def agregar_actividad_orden(request, orden_id):
             formulario.cleaned_data["nombre"], tipo=orden.tipo
         )
 
-        # La misma linea dos veces en la misma hoja no aporta nada y la
-        # unicidad la rechazaria con un error que no explica nada.
-        if orden.actividades.filter(actividad=actividad).exists():
+        ultima = orden.actividades.order_by("-posicion", "-id").first()
+        detalle = formulario.cleaned_data.get("detalle", "").strip()
+
+        # Un paso puede repetirse mas adelante; dos iguales seguidos son un
+        # doble envio.
+        if (
+            ultima is not None
+            and ultima.actividad_id == actividad.pk
+            and ultima.detalle == detalle
+        ):
             return JsonResponse(
                 {
                     "error": (
-                        f"«{actividad.nombre}» ya está en esta orden. Si hace "
-                        "falta precisar algo, use el detalle de esa línea."
+                        f"«{actividad.nombre}» es el último paso que escribió. "
+                        "Si de verdad se repitió, precise el detalle."
                     )
                 },
                 status=400,
             )
 
-        ultima = orden.actividades.order_by("-posicion").first()
-
         linea = ActividadEnOrdenTrabajo(
             orden=orden,
             actividad=actividad,
             posicion=(ultima.posicion + 1) if ultima else 1,
-            detalle=formulario.cleaned_data.get("detalle", ""),
+            detalle=detalle,
             registrado_por=request.user,
         )
         linea.save()
@@ -1066,7 +1162,8 @@ def cerrar_orden(request, orden_id):
 
     faltas = []
 
-    if not orden.equipos.exists():
+    # Sin tipo es un trabajo sin equipo, y no hay ninguno que exigir.
+    if orden.tipo_id and not orden.equipos.exists():
         faltas.append("no tiene ningún equipo")
 
     if not orden.actividades.exists():
@@ -1118,7 +1215,7 @@ def cerrar_orden(request, orden_id):
         # cerrarla por separado.
         resueltos = sincronizar_con_la_orden(orden, usuario=request.user)
 
-    aviso = f"Orden {orden.numero_orden} cerrada."
+    aviso = f"Orden cerrada con el número {orden.numero_orden}."
 
     if resueltos == 1:
         aviso = f"{aviso} Quedó resuelto el encargo de esta hoja."
@@ -1128,6 +1225,65 @@ def cerrar_orden(request, orden_id):
     messages.success(request, aviso)
 
     return redirect("orden_trabajo_equipos", orden_id=orden.pk)
+
+
+@exige_mantenimiento_equipos
+@exige_pertenencia_a_la_orden
+@registrar_errores_vista("Error al anular una orden de trabajo")
+def anular_orden(request, orden_id):
+    """Descarta una orden abierta y devuelve sus tickets a la cola.
+
+    No gasta numero: el siguiente correlativo es para la proxima orden que se
+    cierre. La que salio de una visita del calendario no se anula aqui, porque
+    la visita quedaria como hecha sin hoja que lo respalde.
+    """
+    if request.method != "POST":
+        return redirect("orden_trabajo_equipos", orden_id=orden_id)
+
+    get_object_or_404(OrdenTrabajoMantenimiento, pk=orden_id)
+    motivo = (request.POST.get("motivo") or "").strip()[:250]
+
+    if not motivo:
+        messages.error(request, "Diga por qué se anula la orden.")
+        return redirect("orden_trabajo_equipos", orden_id=orden_id)
+
+    with transaction.atomic():
+        # Mismo orden de candados que al cerrar: los tickets y luego la hoja.
+        list(
+            TicketMantenimiento.objects.select_for_update()
+            .filter(orden_id=orden_id)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        orden = OrdenTrabajoMantenimiento.objects.select_for_update().get(pk=orden_id)
+
+        if not orden.esta_abierta:
+            messages.info(request, "Esa orden ya no está abierta.")
+            return redirect("orden_trabajo_equipos", orden_id=orden_id)
+
+        if orden.visitas.exists():
+            messages.error(
+                request,
+                "Esta orden registra una visita del calendario y no se puede anular.",
+            )
+            return redirect("orden_trabajo_equipos", orden_id=orden_id)
+
+        orden.estado = EstadoOrdenTrabajo.ANULADA
+        orden.motivo_anulacion = motivo
+        orden.cerrada_por = request.user
+        orden.fecha_cierre = timezone.now()
+        orden.save(
+            update_fields=["estado", "motivo_anulacion", "cerrada_por", "fecha_cierre"]
+        )
+        devueltos = sincronizar_con_la_orden(orden, usuario=request.user)
+
+    messages.success(
+        request,
+        "Orden anulada."
+        + (" El ticket volvió a la cola." if devueltos == 1 else "")
+        + (f" {devueltos} tickets volvieron a la cola." if devueltos > 1 else ""),
+    )
+    return redirect("orden_trabajo_equipos", orden_id=orden_id)
 
 
 @exige_ver_equipos
@@ -1143,13 +1299,13 @@ def imprimir_orden(request, orden_id):
     """
     orden = get_object_or_404(
         OrdenTrabajoMantenimiento.objects.select_related(
-            "tipo", "operario", "jefe_servicio"
+            "tipo", "operario", "area", "jefe_servicio"
         ),
         pk=orden_id,
     )
 
     equipos = orden.equipos.select_related(
-        "dispositivo", "dispositivo__marca", "dispositivo__modelo"
+        "orden", "dispositivo", "dispositivo__marca", "dispositivo__modelo"
     ).order_by("id")
 
     return render(
@@ -1158,6 +1314,7 @@ def imprimir_orden(request, orden_id):
         {
             "orden": orden,
             "equipos": equipos,
+            "tickets": orden.tickets.select_related("area_destino").order_by("pk"),
             "actividades": orden.actividades.select_related("actividad").order_by(
                 "posicion", "id"
             ),
