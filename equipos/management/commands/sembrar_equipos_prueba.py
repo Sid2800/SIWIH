@@ -15,9 +15,19 @@ que esas tres cosas se vean, y nada mas.
 
 QUE CREA
 --------
-Personal tecnico en BIOMEDICO y MANTENIMIENTO (dos por area), dos personas
-solicitantes sin area tecnica, los equipos del catalogo que faltaban, los
-aparatos propiamente dichos y un encargo ya abierto sobre uno de ellos.
+Personal tecnico en BIOMEDICO y MANTENIMIENTO (dos por area) con el rol que
+les abre las pantallas de mantenimiento, dos personas solicitantes sin area
+tecnica, cuatro proveedores con sus datos completos, el catalogo que faltaba
+-tipos, marcas y modelos, con su frecuencia de preventivo-, los aparatos
+propiamente dichos repartidos entre las tres areas, y un encargo ya abierto.
+
+El catalogo se llena entero a proposito. Un tipo sin marcas deja vacios los
+desplegables de marca y modelo, y un equipo sin marca no aparece al filtrar
+por ninguna: la pantalla parece rota cuando lo que falta es el dato.
+
+Hay equipo clinico de verdad -monitores, bombas de infusion, autoclave,
+incubadora, desfibriladores- porque sin el la cola de biomedico se parece a
+una lista de escritorios y no a su trabajo.
 
 TODO LO QUE CREA QUEDA MARCADO
 ------------------------------
@@ -45,12 +55,15 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from core.constants.choices_constants import (
+    AlcanceUsuario,
     EstadoRegistro,
     TipoPersonalNoClinico,
 )
 from equipos.models import (
     AsignacionDispositivo,
     CategoriaEquipo,
+    MarcaDispositivo,
+    ModeloDispositivo,
     CriticidadDispositivo,
     Dispositivo,
     EstadoDispositivo,
@@ -66,13 +79,17 @@ from equipos.services.ticket_service import crear_ticket
 from expediente.models import ExpedienteUbicacion
 from rrhh.models import Empleado, PersonalNoClinico
 from servicio.models import Unidad
+from usuario.models import PerfilUnidad
 
 PREFIJO_USUARIO = "prueba_"
 MARCA_OBSERVACION = "DATOS DE PRUEBA (sembrar_equipos_prueba)"
 RANGO_DNI = (900_000_000_000, 900_000_000_099)
 RANGO_FICHA = (900_000, 900_099)
 CLAVE_POR_DEFECTO = "prueba1234"
-PROVEEDOR_DE_PRUEBA = "PROVEEDOR DE PRUEBA"
+# El rol y la unidad que abren las pantallas de mantenimiento. La unidad se
+# busca por su nombre corto porque asi la comprueba el propio permiso.
+ROL_DE_MANTENIMIENTO = "digitador"
+UNIDAD_DEL_ROL = "EQ"
 
 HOSTS_LOCALES = {"", "localhost", "127.0.0.1", "::1"}
 
@@ -90,33 +107,144 @@ PERSONAL = [
     ("prueba_sol2", "JOSE", "PAVON", None, TipoPersonalNoClinico.ADMINISTRATIVO),
 ]
 
-# Tipos de equipo que el catalogo todavia no tenia. El cuarto dato dice si el
-# aparato es electronico; de ahi sale la tecnologia.
-TIPOS_NUEVOS = [
-    ("RAYOS X", "MEDICO", True),
-    ("RAYOS X PORTATIL", "MEDICO", True),
-    ("LAVADORA INDUSTRIAL", "INDUSTRIAL", True),
-    ("MESA DE TRABAJO", "MOBILIARIO CLINICO", False),
-    ("ESCRITORIO", "MOBILIARIO CLINICO", False),
-    ("ESTANTE METALICO", "MOBILIARIO CLINICO", False),
+# Los proveedores. Llevan el sufijo a la vista y no solo una marca interna:
+# quien abre la pantalla de procedencias tiene que poder distinguir de un
+# vistazo cual es de verdad del hospital y cual puso este comando.
+# (nombre, tipo, rtn, telefono, contacto, correo)
+PROVEEDORES = [
+    (
+        "SUMINISTROS MEDICOS DEL VALLE (PRUEBA)",
+        TipoProcedencia.EMPRESA,
+        "90000000000011",
+        "25520001",
+        "ANA PATRICIA REYES",
+        "ventas@valle-prueba.test",
+    ),
+    (
+        "TECNOLOGIA HOSPITALARIA SIGLO XXI (PRUEBA)",
+        TipoProcedencia.EMPRESA,
+        "90000000000022",
+        "25520002",
+        "MARIO ALFONSO DIAZ",
+        "soporte@siglo21-prueba.test",
+    ),
+    (
+        "COMPUTO Y OFICINA DE OCCIDENTE (PRUEBA)",
+        TipoProcedencia.EMPRESA,
+        "90000000000033",
+        "25520003",
+        "KARLA MEJIA LOPEZ",
+        "info@occidente-prueba.test",
+    ),
+    (
+        "FUNDACION AMIGOS DEL HOSPITAL (PRUEBA)",
+        TipoProcedencia.EMPRESA,
+        "90000000000044",
+        "25520004",
+        "ROSA ELENA CRUZ",
+        "contacto@amigos-prueba.test",
+    ),
+]
+
+# El catalogo que hace falta para que el filtrado sirva de algo. Un tipo sin
+# marcas ni modelos deja los desplegables de marca y modelo vacios, y un
+# equipo sin marca no aparece al filtrar por ninguna: la pantalla parece rota
+# cuando lo que falta es el dato.
+#
+# (tipo, categoria, electronico, frecuencia en meses, {marca: [modelos]})
+#
+# La frecuencia solo se escribe si el tipo no la traia: los tipos que ya
+# existen son del hospital y su criterio de preventivo no es nuestro de
+# cambiar.
+CATALOGO = [
+    # --- Biomedico: equipo clinico ---
+    ("RAYOS X", "MEDICO", True, 6, {
+        "SIEMENS": ["MULTIX IMPACT"],
+        "GE HEALTHCARE": ["OPTIMA XR220"],
+    }),
+    ("RAYOS X PORTATIL", "MEDICO", True, 6, {
+        "GE HEALTHCARE": ["AMX 240"],
+    }),
+    ("MONITOR DE SIGNOS VITALES", "MEDICO", True, 6, {
+        "MINDRAY": ["IMEC 8", "UMEC 10"],
+        "PHILIPS": ["EFFICIA CM12"],
+    }),
+    ("AUTOCLAVE", "MEDICO", True, 4, {
+        "TUTTNAUER": ["3870 EA"],
+    }),
+    ("ULTRASONIDO", "MEDICO", True, 6, {
+        "MINDRAY": ["DC 40"],
+    }),
+    ("BOMBA DE INFUSION", "MEDICO", True, 6, {
+        "BBRAUN": ["INFUSOMAT SPACE"],
+        "MINDRAY": ["SK 600 II"],
+    }),
+    ("DESFIBRILADOR", "MEDICO", True, 3, {
+        "PHILIPS": ["HEARTSTART FR3"],
+    }),
+    ("INCUBADORA NEONATAL", "MEDICO", True, 4, {
+        "DRAGER": ["ISOLETTE C2000"],
+    }),
+    ("ASPIRADOR DE SECRECIONES", "MEDICO", True, 6, {
+        "GIMA": ["ASPIRET 50"],
+    }),
+    # --- Mantenimiento ---
+    ("LAVADORA INDUSTRIAL", "INDUSTRIAL", True, 12, {
+        "MILNOR": ["30022V6J"],
+    }),
+    ("REFRIGERADORA DE VACUNAS", "INDUSTRIAL", True, 6, {
+        "HAIER": ["HBC 120"],
+    }),
+    ("MESA DE TRABAJO", "MOBILIARIO CLINICO", False, None, {
+        "INDUMETAL": ["MT 120"],
+    }),
+    ("ESCRITORIO", "MOBILIARIO CLINICO", False, None, {
+        "INDUMETAL": ["ESC 150"],
+    }),
+    ("ESTANTE METALICO", "MOBILIARIO CLINICO", False, None, {
+        "INDUMETAL": ["EST 5N"],
+    }),
+    # --- Soporte tecnologico ---
+    ("COMPUTADORA DE ESCRITORIO", "INFORMATICA", True, 12, {
+        "DELL": ["OPTIPLEX 3000"],
+        "HP": ["PRODESK 400 G7"],
+    }),
+    ("COMPUTADORA PORTATIL", "INFORMATICA", True, 12, {
+        "LENOVO": ["THINKPAD E14"],
+    }),
+    ("IMPRESORA MULTIFUNCIONAL", "INFORMATICA", True, 12, {
+        "EPSON": ["L3250", "L5290"],
+    }),
 ]
 
 # Los aparatos: (tipo, cuantos). El area responsable no se escribe aqui
 # porque no es nuestra de decidir: sale de la categoria del tipo, que es
 # donde vive esa regla.
 EQUIPOS = [
+    # Soporte tecnologico
     ("COMPUTADORA DE ESCRITORIO", 3),
     ("COMPUTADORA PORTATIL", 2),
     ("IMPRESORA MULTIFUNCIONAL", 2),
+    # Biomedico. Son los que de verdad tiene alguien a su nombre en un
+    # hospital, y los que hacen que la cola de biomedico se parezca a su
+    # trabajo y no a una lista de escritorios.
     ("RAYOS X", 1),
     ("RAYOS X PORTATIL", 1),
+    ("MONITOR DE SIGNOS VITALES", 4),
+    ("BOMBA DE INFUSION", 3),
+    ("AUTOCLAVE", 1),
+    ("ULTRASONIDO", 1),
+    ("DESFIBRILADOR", 2),
+    ("INCUBADORA NEONATAL", 1),
+    ("ASPIRADOR DE SECRECIONES", 2),
+    # Mantenimiento
     ("LAVADORA INDUSTRIAL", 1),
+    ("REFRIGERADORA DE VACUNAS", 2),
     ("MESA DE TRABAJO", 1),
     ("ESCRITORIO", 1),
     ("ESTANTE METALICO", 1),
-    # Relleno. Trece equipos mas llevan el listado a veinticuatro, que son
-    # tres paginas: suficiente para que la paginacion tenga primera,
-    # ultima y un salto en medio, que es donde se rompe cuando se rompe.
+    # Relleno, para que la paginacion tenga primera, ultima y un salto en
+    # medio, que es donde se rompe cuando se rompe.
     ("ESCRITORIO", 7),
     ("ESTANTE METALICO", 6),
 ]
@@ -152,7 +280,7 @@ class Command(BaseCommand):
         with transaction.atomic():
             autor = self._autor()
             personas = self._sembrar_personal(autor, opciones["clave"])
-            self._sembrar_tipos()
+            self._sembrar_catalogo()
             equipos = self._sembrar_equipos(autor, personas)
             self._sembrar_encargo(equipos, personas)
 
@@ -228,8 +356,33 @@ class Command(BaseCommand):
                     "modificado_por": autor,
                 },
             )
+            if area is not None:
+                self._dar_permiso_de_mantenimiento(cuenta)
+
             personas[usuario] = empleado
         return personas
+
+    def _dar_permiso_de_mantenimiento(self, cuenta):
+        """El rol que abre el panel, el calendario y las ordenes.
+
+        El area dice de quien es el trabajo; el rol dice si la persona puede
+        entrar a las pantallas donde se gestiona. Son dos cosas distintas y
+        hacen falta las dos: sin esto, un tecnico de prueba entraba al sistema
+        y recibia "Acceso denegado" en su propio panel, que no es lo que pasa
+        con un tecnico de verdad.
+        """
+        unidad = Unidad.objects.filter(nombre_corto_unidad=UNIDAD_DEL_ROL).first()
+        if unidad is None:
+            raise CommandError(
+                f"Falta la unidad con nombre corto «{UNIDAD_DEL_ROL}», que es "
+                f"la que concede el permiso del modulo de equipos."
+            )
+        PerfilUnidad.objects.get_or_create(
+            usuario=cuenta,
+            servicio_unidad=unidad,
+            alcance=AlcanceUsuario.UNIDAD,
+            defaults={"rol": ROL_DE_MANTENIMIENTO},
+        )
 
     def _unidad_para(self, nombre):
         """La unidad del area, o una cualquiera para quien no es tecnico.
@@ -262,16 +415,51 @@ class Command(BaseCommand):
             )
         return unidad
 
-    def _sembrar_tipos(self):
-        for nombre, categoria, electronico in TIPOS_NUEVOS:
-            if TipoDispositivo.objects.filter(nombre=nombre).exists():
-                continue
-            TipoDispositivo.objects.create(
-                nombre=nombre,
-                categoria=self._categoria(categoria),
-                tecnologia=self._tecnologia(electronico),
-                descripcion=MARCA_OBSERVACION,
-            )
+    def _sembrar_catalogo(self):
+        """Tipos, marcas y modelos, con todos sus campos puestos.
+
+        Un tipo a medio llenar no se nota hasta que alguien filtra: el
+        desplegable de marca sale vacio y el de modelo tambien, y la pantalla
+        parece rota cuando lo que falta es el dato.
+
+        De un tipo que ya existia solo se completa lo que esta en blanco. Los
+        tipos del hospital son suyos: su criterio de preventivo no se pisa.
+        """
+        for nombre, categoria, electronico, frecuencia, marcas in CATALOGO:
+            tipo = TipoDispositivo.objects.filter(nombre=nombre).first()
+            if tipo is None:
+                tipo = TipoDispositivo(
+                    nombre=nombre,
+                    categoria=self._categoria(categoria),
+                    tecnologia=self._tecnologia(electronico),
+                    frecuencia_mantenimiento_meses=frecuencia,
+                    descripcion=MARCA_OBSERVACION,
+                )
+                tipo.save()
+            elif frecuencia and tipo.frecuencia_mantenimiento_meses is None:
+                tipo.frecuencia_mantenimiento_meses = frecuencia
+                tipo.save()
+
+            for nombre_marca, modelos in marcas.items():
+                marca = self._marca(nombre_marca)
+                # La marca se declara en el tipo aparte de los modelos: el
+                # formulario ofrece las marcas del tipo, no las que ya tienen
+                # un modelo registrado.
+                tipo.marcas.add(marca)
+                for nombre_modelo in modelos:
+                    ModeloDispositivo.objects.get_or_create(
+                        tipo=tipo,
+                        marca=marca,
+                        nombre=nombre_modelo,
+                        defaults={"descripcion": MARCA_OBSERVACION},
+                    )
+
+    def _marca(self, nombre):
+        marca = MarcaDispositivo.objects.filter(nombre=nombre).first()
+        if marca is None:
+            marca = MarcaDispositivo(nombre=nombre, descripcion=MARCA_OBSERVACION)
+            marca.save()
+        return marca
 
     def _categoria(self, nombre):
         categoria = CategoriaEquipo.objects.filter(nombre=nombre).first()
@@ -288,65 +476,130 @@ class Command(BaseCommand):
             raise CommandError(f"Falta la tecnologia «{nombre}» en el catalogo.")
         return tecnologia
 
-    def _proveedor(self):
-        """Un proveedor inventado, porque `procedencia` no admite nulo.
+    def _proveedores(self):
+        """Los proveedores inventados. `procedencia` no admite nulo.
 
         No se reutiliza un proveedor real del hospital: quedaria con dos
         docenas de equipos falsos a su nombre en los reportes de procedencia,
-        y eso es ensuciar un dato que si es suyo.
+        y eso es ensuciar un dato que si es suyo. Son varios y no uno solo
+        porque con un unico proveedor el filtro por procedencia no filtra:
+        devuelve siempre la lista entera.
         """
-        proveedor, _ = Procedencia.objects.get_or_create(
-            nombre=PROVEEDOR_DE_PRUEBA,
-            defaults={"tipo": TipoProcedencia.EMPRESA, "activo": True},
-        )
-        return proveedor
+        proveedores = []
+        for nombre, tipo, rtn, telefono, contacto, correo in PROVEEDORES:
+            proveedor = Procedencia.objects.filter(nombre=nombre).first()
+            if proveedor is None:
+                proveedor = Procedencia(
+                    nombre=nombre,
+                    tipo=tipo,
+                    rtn=rtn,
+                    telefono=telefono,
+                    contacto=contacto,
+                    correo=correo,
+                    activo=True,
+                )
+                proveedor.save()
+            proveedores.append(proveedor)
+        return proveedores
 
     def _sembrar_equipos(self, autor, personas):
-        ubicacion = self._ubicacion()
-        proveedor = self._proveedor()
-        # Los equipos se reparten entre las dos personas solicitantes, para que
-        # ninguna de las dos vea una lista vacia.
-        responsables = [personas["prueba_sol1"], personas["prueba_sol2"]]
+        """Los aparatos, contados por tipo y no por posicion.
 
-        creados = []
-        ficha = RANGO_FICHA[0]
+        La ficha no identifica al equipo que toca: es solo un numero libre
+        del rango de prueba. Antes se recorrian las fichas en orden y se
+        daba por hecho que la ficha N era del tipo que ocupaba la posicion N
+        de la lista; al cambiar la lista, cada ficha pasaba a ser de otro
+        tipo y lo sembrado la vez anterior ocupaba el sitio de lo nuevo. Por
+        eso se cuenta cuantos hay ya de cada tipo y se crean los que falten.
+        """
+        ubicacion = self._ubicacion()
+        proveedores = self._proveedores()
+        # Los equipos se reparten entre todas las personas de prueba, no solo
+        # entre las dos solicitantes: un tecnico tambien responde por los
+        # aparatos que tiene a su nombre, y sin eso su pantalla de "Mis
+        # equipos" sale vacia y no se puede juzgar.
+        responsables = [personas[usuario] for usuario, *_ in PERSONAL]
+
+        por_tipo = {}
         for nombre_tipo, cantidad in EQUIPOS:
+            por_tipo[nombre_tipo] = por_tipo.get(nombre_tipo, 0) + cantidad
+
+        fichas = self._fichas_libres()
+        creados = []
+        for nombre_tipo, cantidad in por_tipo.items():
             tipo = TipoDispositivo.objects.get(nombre=nombre_tipo)
-            for _ in range(cantidad):
-                if ficha > RANGO_FICHA[1]:
-                    raise CommandError("Se agoto el rango de fichas de prueba.")
-                equipo = self._equipo(tipo, ficha, autor, proveedor)
-                ficha += 1
+            ya_sembrados = list(
+                Dispositivo.objects.filter(
+                    tipo=tipo, observaciones__startswith=MARCA_OBSERVACION
+                ).order_by("pk")[:cantidad]
+            )
+
+            for equipo in ya_sembrados:
+                self._completar_equipo(equipo, autor)
                 creados.append(equipo)
-                # No se usa get_or_create: la condicion que identifica a la
-                # asignacion vigente es `fecha_fin` nula, y eso es un filtro,
-                # no un valor que se pueda pasar al constructor.
-                ya_asignado = AsignacionDispositivo.objects.filter(
-                    dispositivo=equipo, fecha_fin__isnull=True
-                ).exists()
-                if not ya_asignado:
-                    AsignacionDispositivo.objects.create(
-                        dispositivo=equipo,
-                        ubicacion=ubicacion,
-                        responsable=responsables[len(creados) % 2],
-                        observaciones=MARCA_OBSERVACION,
-                        creado_por=autor,
-                        modificado_por=autor,
-                    )
+
+            for _ in range(cantidad - len(ya_sembrados)):
+                # Los proveedores se van turnando: si todos los equipos
+                # fueran del mismo, filtrar por procedencia devolveria
+                # siempre la lista entera y no se veria si el filtro sirve.
+                proveedor = proveedores[len(creados) % len(proveedores)]
+                creados.append(
+                    self._crear_equipo(tipo, next(fichas), autor, proveedor)
+                )
+
+        for posicion, equipo in enumerate(creados):
+            # No se usa get_or_create: la condicion que identifica a la
+            # asignacion vigente es `fecha_fin` nula, y eso es un filtro,
+            # no un valor que se pueda pasar al constructor.
+            ya_asignado = AsignacionDispositivo.objects.filter(
+                dispositivo=equipo, fecha_fin__isnull=True
+            ).exists()
+            if not ya_asignado:
+                AsignacionDispositivo.objects.create(
+                    dispositivo=equipo,
+                    ubicacion=ubicacion,
+                    responsable=responsables[posicion % len(responsables)],
+                    observaciones=MARCA_OBSERVACION,
+                    creado_por=autor,
+                    modificado_por=autor,
+                )
         return creados
 
-    def _equipo(self, tipo, ficha, autor, proveedor):
-        existente = Dispositivo.objects.filter(
-            inventario_numero_ficha=f"F/{ficha}"
-        ).first()
-        if existente is not None:
-            return existente
+    def _fichas_libres(self):
+        """Las fichas del rango de prueba que todavia no usa nadie."""
+        ocupadas = set(
+            Dispositivo.objects.filter(
+                inventario_numero_ficha__startswith="F/9"
+            ).values_list("inventario_numero_ficha", flat=True)
+        )
+        for ficha in range(RANGO_FICHA[0], RANGO_FICHA[1] + 1):
+            if f"F/{ficha}" not in ocupadas:
+                yield ficha
+        raise CommandError("Se agoto el rango de fichas de prueba.")
 
-        # Marca y modelo se quedan en nulo a proposito. El modelo exige que la
-        # marca figure entre las del tipo, y sembrar esa correspondencia solo
-        # para datos falsos ensuciaria el catalogo real, que es del hospital.
+    def _completar_equipo(self, equipo, autor):
+        """Le pone marca y modelo a un equipo que se sembro sin ellos.
+
+        Se completa en vez de obligar a borrar y volver a sembrar, que se
+        llevaria por delante los encargos y las ordenes que el usuario ya
+        hizo sobre esos equipos.
+        """
+        modelo = self._modelo_de(equipo.tipo)
+        if equipo.marca_id is None and modelo is not None:
+            equipo.marca = modelo.marca
+            equipo.modelo = modelo
+            equipo.modificado_por = autor
+            equipo.save()
+
+    def _crear_equipo(self, tipo, ficha, autor, proveedor):
+        # La marca y el modelo salen del catalogo que acaba de sembrarse.
+        # Dejarlos en nulo, como quedaban antes, era justo lo que rompia el
+        # filtrado: un equipo sin marca no aparece al filtrar por ninguna.
+        modelo = self._modelo_de(tipo)
         return Dispositivo.objects.create(
             tipo=tipo,
+            marca=modelo.marca if modelo else None,
+            modelo=modelo,
             area=tipo.categoria.area_responsable,
             modalidad_procedencia=ModalidadProcedencia.COMPRA,
             procedencia=proveedor,
@@ -356,6 +609,14 @@ class Command(BaseCommand):
             observaciones=MARCA_OBSERVACION,
             creado_por=autor,
             modificado_por=autor,
+        )
+
+    def _modelo_de(self, tipo):
+        """Un modelo cualquiera del tipo, para no dejar el equipo sin marca."""
+        return (
+            ModeloDispositivo.objects.filter(tipo=tipo, activo=True)
+            .order_by("pk")
+            .first()
         )
 
     def _ubicacion(self):
@@ -429,15 +690,43 @@ class Command(BaseCommand):
             cuantos_equipos = equipos.count()
             equipos.delete()
 
-            TipoDispositivo.objects.filter(
+            # Modelos, luego marcas, luego tipos: las llaves son PROTECT y
+            # cada uno sujeta al siguiente. Solo lo que puso este comando, y
+            # solo si ya no lo usa nadie.
+            ModeloDispositivo.objects.filter(
                 descripcion=MARCA_OBSERVACION, dispositivos__isnull=True
             ).delete()
+            marcas = MarcaDispositivo.objects.filter(
+                descripcion=MARCA_OBSERVACION,
+                dispositivos__isnull=True,
+                modelos__isnull=True,
+            )
+            for marca in marcas:
+                # La marca figura en los tipos; hay que soltarla de ahi antes
+                # de quitarla, incluso de un tipo que si es del hospital.
+                marca.tipos.clear()
+            marcas.delete()
 
+            # Los tipos, ya sueltos de modelos y marcas.
+            TipoDispositivo.objects.filter(
+                descripcion=MARCA_OBSERVACION,
+                dispositivos__isnull=True,
+                modelos__isnull=True,
+            ).delete()
+
+            # "PROVEEDOR DE PRUEBA" es el unico que sembraba la primera
+            # version de este comando. Se sigue barriendo para que no quede
+            # colgado en la pantalla de procedencias de quien ya lo corrio.
             Procedencia.objects.filter(
-                nombre=PROVEEDOR_DE_PRUEBA, dispositivos__isnull=True
+                nombre__in=(
+                    [nombre for nombre, *_ in PROVEEDORES]
+                    + ["PROVEEDOR DE PRUEBA"]
+                ),
+                dispositivos__isnull=True,
             ).delete()
 
             cuentas = User.objects.filter(username__startswith=PREFIJO_USUARIO)
+            PerfilUnidad.objects.filter(usuario__in=cuentas).delete()
             empleados = Empleado.objects.filter(usuario__in=cuentas)
             PersonalNoClinico.objects.filter(empleado__in=empleados).delete()
             cuantas_personas = cuentas.count()

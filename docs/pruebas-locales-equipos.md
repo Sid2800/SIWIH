@@ -27,17 +27,41 @@ Deja:
 | Personal técnico en MANTENIMIENTO | 2 (`prueba_mant1`, `prueba_mant2`) |
 | Personal técnico en BIOMEDICO | 2 (`prueba_bio1`, `prueba_bio2`) |
 | Personas solicitantes, sin área técnica | 2 (`prueba_sol1`, `prueba_sol2`) |
-| Equipos repartidos entre las dos solicitantes | 26, trece para cada una |
-| Encargo ya abierto | 1, sobre el equipo de rayos X |
+| Proveedores con sus datos completos | 4, todos con `(PRUEBA)` en el nombre |
+| Equipos repartidos entre las seis personas | 42 |
+| Encargo ya abierto | 1 |
 
 Clave de todas las cuentas: `prueba1234`, o la que se le pase con `--clave`.
 
-Los equipos cubren lo que pide cada área: tres computadoras de escritorio,
-dos portátiles y dos impresoras para Soporte Tecnológico; rayos X y rayos X
-portátil para Biomédico; lavadora, mesa, escritorio y estante para
-Mantenimiento. El resto son escritorios y estantes de relleno, y están
-solo para que la paginación tenga más de una página y los filtros tengan
-sobre qué filtrar.
+A los cuatro técnicos se les da además el rol **digitador** en la unidad
+**EQ**. El área dice de quién es el trabajo; el rol dice si la persona puede
+entrar a las pantallas donde se gestiona. Sin eso, un técnico de prueba
+entraba al sistema y recibía *Acceso denegado* en su propio panel, que no es
+lo que le pasa a un técnico de verdad.
+
+Los equipos cubren lo que atiende cada área:
+
+- **Soporte Tecnológico**: computadoras de escritorio, portátiles e
+  impresoras.
+- **Biomédico**: rayos X y rayos X portátil, monitores de signos vitales,
+  bombas de infusión, autoclave, ultrasonido, desfibriladores, incubadora
+  neonatal y aspiradores. Están a nombre de personas, que es como ocurre de
+  verdad: alguien responde por el monitor y el biomédico es quien lo atiende.
+- **Mantenimiento**: lavadora industrial, refrigeradoras de vacunas, mesa,
+  escritorio y estante.
+
+El resto son escritorios y estantes de relleno, y están solo para que la
+paginación tenga más de una página y los filtros tengan sobre qué filtrar.
+
+El catálogo se llena entero: cada tipo sembrado queda con su categoría, su
+tecnología, su frecuencia de preventivo, sus marcas y sus modelos, y cada
+aparato con marca y modelo puestos. Un tipo a medio llenar no se nota hasta
+que alguien filtra: el desplegable de marca sale vacío, el de modelo también,
+y un equipo sin marca no aparece al filtrar por ninguna. La pantalla parece
+rota cuando lo que falta es el dato.
+
+De un tipo que ya existía solo se completa lo que está en blanco: los tipos
+del hospital son suyos y su criterio de preventivo no se pisa.
 
 Correrlo dos veces no duplica nada. Para deshacerlo:
 
@@ -47,14 +71,21 @@ venv\Scripts\python.exe manage.py sembrar_equipos_prueba --borrar
 
 El borrado no adivina: quita únicamente las filas que el propio comando
 marcó al crearlas (usuarios con prefijo `prueba_`, equipos con la ficha en
-el rango reservado y la palabra `DATOS DE PRUEBA` en observaciones). Una
-fila real nunca entra en ese filtro.
+el rango reservado y la palabra `DATOS DE PRUEBA` en observaciones, marcas y
+modelos con esa misma palabra en la descripción, proveedores con `(PRUEBA)`
+en el nombre). Una fila real nunca entra en ese filtro, y nada se borra si
+todavía lo usa alguien: una marca que acabó en un equipo de verdad se queda.
 
 ### Qué mirar una vez sembrado
 
-- Entrando como `prueba_sol1` o `prueba_sol2`: **Mis equipos** con trece
-  aparatos, dos páginas de diez, y el botón **Ya solicitado** bloqueado en
-  el equipo que ya tiene encargo (le toca a `prueba_sol1`).
+- Entrando como cualquiera de las seis cuentas: **Mis equipos** con los
+  aparatos a su nombre, de diez en diez, y el botón **Ya solicitado**
+  bloqueado en el que ya tiene encargo.
+- En cualquier listado, el selector **Filas por página** del pie: 10, 25, 50
+  o 100. Diez es lo que trae; el resto es para buscar a ojo en una lista
+  larga.
+- En **Listado de equipos**, los filtros de marca y de modelo: ahora
+  devuelven algo, porque los equipos sembrados tienen ambos.
 - Entrando como `prueba_bio1`: **Encargos** con el encargo de rayos X
   esperando, y el contador en el menú.
 - En el formulario de solicitud: como ahora las tres áreas tienen dos

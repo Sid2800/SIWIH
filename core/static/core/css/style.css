@@ -10627,6 +10627,26 @@ form.equipos-catalogo__buscador {
    tener dos sitios donde corregir el mismo tono.
    ===================================================================== */
 
+/* ----- Botones del modulo -----
+   El boton del sistema trae ancho y alto fijos (16rem por 3rem), pensados
+   para una palabra. "Ordenes de trabajo" son tres y se salian del boton por
+   abajo. Dentro del modulo el boton crece con su texto y conserva esos
+   16rem como minimo, para que una fila de botones siga pareja.
+
+   La regla cuelga de .equipos-pagina: el boton del sistema no se toca, solo
+   el que esta en una pantalla de equipos. */
+.equipos-pagina .formularioBotones-boton {
+   column-gap: 1.2rem;
+   height: auto;
+   justify-content: center;
+   line-height: 1.2;
+   min-height: 3rem;
+   min-width: 16rem;
+   padding: 1.2rem 2rem;
+   text-align: center;
+   width: auto;
+}
+
 /* ----- Selector de filas por pagina ----- */
 .equipos-listado__por-pagina {
    align-items: center;

@@ -7590,6 +7590,33 @@ class SembrarEquiposPruebaTests(TestCase):
 
         self.assertIn("0 equipos", salida)
 
+    def test_el_borrado_respeta_una_marca_que_acabo_en_un_equipo_real(self):
+        """Una marca sembrada puede terminar usandose de verdad.
+
+        Si alguien registra un equipo del hospital con una de las marcas que
+        puso la siembra, esa marca ya no es nuestra de borrar: borrarla
+        dejaria sin marca a un equipo real, o fallaria con la llave.
+        """
+        from equipos.management.commands.sembrar_equipos_prueba import (
+            MARCA_OBSERVACION,
+        )
+
+        usuario = User.objects.create_user("duenio_real_2")
+        equipo = _dispositivo_de_prueba(usuario)
+        marca = MarcaDispositivo.objects.create(
+            nombre="MARCA SEMBRADA", descripcion=MARCA_OBSERVACION
+        )
+        equipo.tipo.marcas.add(marca)
+        equipo.marca = marca
+        # El modelo que traia es de otra marca, y el modelo valida eso.
+        equipo.modelo = None
+        equipo.observaciones = "Equipo del hospital"
+        equipo.save()
+
+        self._correr("--borrar")
+
+        self.assertTrue(MarcaDispositivo.objects.filter(pk=marca.pk).exists())
+
 
 class SolicitudSinEquipoTests(TestCase):
     """Mantenimiento tambien atiende lo que no es un aparato.
