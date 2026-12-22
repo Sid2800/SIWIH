@@ -67,17 +67,17 @@
                 <tbody>
                     {% for visita in atrasadas %}
                         <tr>
-                            <td class="equipos-mantenimiento__fecha-vencida">
+                            <td data-titulo="Tocaba" class="equipos-mantenimiento__fecha-vencida">
                                 {{ visita.fecha_original|date:"d/m/Y" }}
                                 <small>lleva {{ visita.dias_arrastrada }} día{{ visita.dias_arrastrada|pluralize }}</small>
                             </td>
-                            <td>
+                            <td data-titulo="Equipo">
                                 <a href="{% url 'detalle_dispositivo_equipos' visita.plan.dispositivo_id %}">
                                     {{ visita.plan.dispositivo.codigo }}
                                 </a>
                             </td>
-                            <td>{{ visita.plan.dispositivo.tipo.nombre }}</td>
-                            <td>{{ visita.plan.responsable.get_full_name|default:visita.plan.responsable.username }}</td>
+                            <td data-titulo="Tipo">{{ visita.plan.dispositivo.tipo.nombre }}</td>
+                            <td data-titulo="Responsable">{{ visita.plan.responsable.get_full_name|default:visita.plan.responsable.username }}</td>
                             <td>
                                 <a class="equipos-mantenimiento__accion"
                                    href="{% url 'realizar_visita_equipos' visita.pk %}">
@@ -116,14 +116,14 @@
                 <tbody>
                     {% for visita in proximas %}
                         <tr>
-                            <td>{{ visita.fecha_programada|date:"d/m/Y" }}</td>
-                            <td>
+                            <td data-titulo="Fecha">{{ visita.fecha_programada|date:"d/m/Y" }}</td>
+                            <td data-titulo="Equipo">
                                 <a href="{% url 'detalle_dispositivo_equipos' visita.plan.dispositivo_id %}">
                                     {{ visita.plan.dispositivo.codigo }}
                                 </a>
                             </td>
-                            <td>{{ visita.plan.dispositivo.tipo.nombre }}</td>
-                            <td>
+                            <td data-titulo="Tipo">{{ visita.plan.dispositivo.tipo.nombre }}</td>
+                            <td data-titulo="Responsable">
                                 {{ visita.plan.responsable.get_full_name|default:visita.plan.responsable.username }}
                                 {% if visita.dias_arrastrada %}
                                     <small class="equipos-calendario__movida">
@@ -165,16 +165,16 @@
                 <tbody>
                     {% for orden in ordenes_abiertas %}
                         <tr>
-                            <td>
+                            <td data-titulo="Orden">
                                 <a href="{% url 'orden_trabajo_equipos' orden.pk %}">
                                     {{ orden.numero_orden }}
                                 </a>
                             </td>
-                            <td>{{ orden.fecha|date:"d/m/Y" }}</td>
-                            <td>{{ orden.tipo.nombre }}</td>
-                            <td>{{ orden.get_clase_display }}</td>
-                            <td>{{ orden.total_equipos }}</td>
-                            <td>{{ orden.operario.get_full_name|default:orden.operario.username }}</td>
+                            <td data-titulo="Fecha">{{ orden.fecha|date:"d/m/Y" }}</td>
+                            <td data-titulo="Tipo">{{ orden.tipo.nombre }}</td>
+                            <td data-titulo="Clase">{{ orden.get_clase_display }}</td>
+                            <td data-titulo="Equipos">{{ orden.total_equipos }}</td>
+                            <td data-titulo="Operario">{{ orden.operario.get_full_name|default:orden.operario.username }}</td>
                         </tr>
                     {% endfor %}
                 </tbody>
@@ -211,13 +211,13 @@
                 <tbody>
                     {% for equipo in sin_plan %}
                         <tr>
-                            <td>
+                            <td data-titulo="Equipo">
                                 <a href="{% url 'detalle_dispositivo_equipos' equipo.pk %}">
                                     {{ equipo.codigo }}
                                 </a>
                             </td>
-                            <td>{{ equipo.tipo.nombre }}</td>
-                            <td>{{ equipo.frecuencia_mantenimiento }} meses</td>
+                            <td data-titulo="Tipo">{{ equipo.tipo.nombre }}</td>
+                            <td data-titulo="Cada">{{ equipo.frecuencia_mantenimiento }} meses</td>
                             <td>
                                 <a class="equipos-mantenimiento__accion"
                                    href="{% url 'programar_mantenimiento_equipos' equipo.pk %}">

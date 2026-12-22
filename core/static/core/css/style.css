@@ -10618,6 +10618,184 @@ form.equipos-catalogo__buscador {
 }
 
 
+/* =====================================================================
+   Modulo equipos: acomodo de lo que se desbordaba
+
+   Todo cuelga de los prefijos .equipos-* del modulo, asi que ninguna de
+   estas reglas puede alcanzar a otra pantalla del sistema. Los colores
+   salen de las variables que el modulo ya voltea en .darkmode, para no
+   tener dos sitios donde corregir el mismo tono.
+   ===================================================================== */
+
+/* El filtro de ordenes tiene tres campos, no cinco. */
+.equipos-listado__filtros--tres {
+   grid-template-columns: repeat(3, minmax(16rem, 1fr));
+}
+
+/* El titulo de un bloque y su contador: si el titulo es largo, el contador
+   se iba fuera de la tarjeta en vez de bajar una linea. */
+.equipos-mantenimiento__bloque-titulo {
+   flex-wrap: wrap;
+}
+
+.equipos-mantenimiento__bloque-titulo h3 {
+   flex-wrap: wrap;
+   min-width: 0;
+}
+
+/* La paginacion con muchas paginas empujaba el ancho de la pagina entera. */
+.equipos-listado__paginacion {
+   flex-wrap: wrap;
+   justify-content: center;
+}
+
+/* Los recuadros venian con ancho fijo de 3.2rem, pensado para un numero.
+   Aqui dicen "Anterior", "Pagina 3 de 18" y "Siguiente": el texto se salia
+   del recuadro. El ancho pasa a seguir al texto, con ese 3.2rem de minimo
+   para que un numero solo siga siendo un cuadro. */
+.equipos-listado__paginacion a,
+.equipos-listado__paginacion span {
+   flex: 0 0 auto;
+   min-width: 3.2rem;
+   padding: 0 1.2rem;
+   white-space: nowrap;
+   width: auto;
+}
+
+/* Un numero de serie o un nombre largo sin espacios partia la columna. */
+.equipos-mantenimiento__tabla td,
+.equipos-mantenimiento__tabla th {
+   overflow-wrap: anywhere;
+}
+
+/* Los enlaces de accion dentro de la tabla: cuando son dos no deben
+   pegarse ni salirse de la celda. */
+.equipos-mantenimiento__tabla .equipos-mantenimiento__accion {
+   display: inline-block;
+   white-space: nowrap;
+}
+
+/* ----- La tabla en pantalla angosta -----
+   Estas tablas solo encogian la letra, de modo que en un telefono seguian
+   siendo mas anchas que la pantalla. Pasan a ser una tarjeta por fila, con
+   el encabezado de cada columna como rotulo (data-titulo en la celda), que
+   es lo que ya hacen las pantallas de encargos. */
+@media (max-width: 820px) {
+   .equipos-mantenimiento__tabla thead {
+      /* No se usa display:none: eso la saca del arbol de accesibilidad. */
+      border: 0;
+      clip: rect(0 0 0 0);
+      height: 1px;
+      margin: -1px;
+      overflow: hidden;
+      padding: 0;
+      position: absolute;
+      width: 1px;
+   }
+
+   .equipos-mantenimiento__tabla,
+   .equipos-mantenimiento__tabla tbody,
+   .equipos-mantenimiento__tabla tr,
+   .equipos-mantenimiento__tabla td {
+      display: block;
+      width: 100%;
+   }
+
+   .equipos-mantenimiento__tabla tr {
+      border: 1px solid var(--eq-borde-campo);
+      border-radius: 8px;
+      margin-bottom: 1.2rem;
+      padding: .6rem 0;
+   }
+
+   .equipos-mantenimiento__tabla tbody td {
+      border-bottom: 1px solid var(--eq-borde-campo);
+      display: flex;
+      gap: 1.2rem;
+      justify-content: space-between;
+      padding: .8rem 1.2rem;
+      text-align: right;
+   }
+
+   .equipos-mantenimiento__tabla tbody tr td:last-child {
+      border-bottom: 0;
+   }
+
+   .equipos-mantenimiento__tabla tbody td::before {
+      color: var(--gris-texto);
+      content: attr(data-titulo);
+      font-size: 1.15rem;
+      font-weight: 600;
+      letter-spacing: .03em;
+      text-align: left;
+      text-transform: uppercase;
+      white-space: nowrap;
+   }
+
+   /* La celda sin rotulo es la de la accion: ocupa la fila entera. */
+   .equipos-mantenimiento__tabla tbody td:not([data-titulo]) {
+      justify-content: flex-end;
+   }
+
+   .equipos-mantenimiento__tabla td small {
+      text-align: right;
+   }
+
+   /* La fila de "no hay nada" no es una tarjeta de datos. Lleva la misma
+      cuenta de selectores que la regla de arriba para poder ganarle: si no,
+      el mensaje se queda pegado al borde derecho. */
+   .equipos-mantenimiento__tabla tbody td.equipos-mantenimiento__vacio {
+      justify-content: center;
+      text-align: center;
+   }
+
+   .equipos-mantenimiento__tabla tbody td.equipos-mantenimiento__vacio::before {
+      content: none;
+   }
+
+   .equipos-listado__filtros--tres {
+      grid-template-columns: 1fr;
+   }
+
+   /* Apilados, los botones quedaban cada uno de un ancho distinto segun lo
+      que dijera su texto. Ocupan la columna entera. */
+   .equipos-listado__filtro-acciones > * {
+      justify-content: center;
+      width: 100%;
+   }
+}
+
+/* ----- Filas de botones y cabeceras -----
+   Eran filas flex sin permiso para bajar de linea: con dos o tres botones,
+   o con un nombre de equipo largo, el ultimo quedaba cortado contra el
+   borde de la tarjeta. Bajar de linea es mas feo que nada solo cuando cabe,
+   y cuando cabe no baja. */
+.equipos-registro__acciones-principales,
+.equipos-listado__pie,
+.equipos-detalle__mantenimiento,
+.equipos-baja__equipo-cabecera,
+.equipos-imagenes__encabezado,
+.equipos-pasos__paso,
+.equipos-catalogo__fila,
+.equipos-catalogo__item,
+.equipos-catalogo__acciones,
+.equipos-catalogo__buscar-fila,
+.equipos-catalogo__paginacion,
+.equipos-catalogo__encabezado h3,
+.equipos-calendario__navegacion,
+.equipos-orden__lista li {
+   flex-wrap: wrap;
+   min-width: 0;
+}
+
+/* Un codigo o un nombre largo sin espacios ensanchaba la tarjeta entera. */
+.equipos-detalle__identidad dl > div,
+.equipos-catalogo__item,
+.equipos-orden__lista li {
+   overflow-wrap: anywhere;
+}
+
+
 .datatable-ausencia-tipo {
    display: inline-block;
    padding-left: .8rem;

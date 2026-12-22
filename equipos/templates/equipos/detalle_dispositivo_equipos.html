@@ -577,14 +577,14 @@
                     <tbody>
                         {% for fila in atenciones %}
                             <tr>
-                                <td>{{ fila.orden.fecha|date:"d/m/Y" }}</td>
-                                <td>
+                                <td data-titulo="Fecha">{{ fila.orden.fecha|date:"d/m/Y" }}</td>
+                                <td data-titulo="Orden">
                                     <a href="{% url 'orden_trabajo_equipos' fila.orden_id %}">
                                         {{ fila.orden.numero_orden }}
                                     </a>
                                 </td>
-                                <td>{{ fila.orden.get_clase_display }}</td>
-                                <td>{{ fila.orden.operario.get_full_name|default:fila.orden.operario.username }}</td>
+                                <td data-titulo="Clase">{{ fila.orden.get_clase_display }}</td>
+                                <td data-titulo="Operario">{{ fila.orden.operario.get_full_name|default:fila.orden.operario.username }}</td>
                             </tr>
                         {% endfor %}
                     </tbody>

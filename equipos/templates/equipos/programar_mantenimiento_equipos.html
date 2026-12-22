@@ -110,22 +110,22 @@
                 <tbody>
                     {% for visita in visitas %}
                         <tr>
-                            <td>
+                            <td data-titulo="Programada">
                                 {{ visita.fecha_programada|date:"d/m/Y" }}
                                 {% if visita.movida_a_mano %}
                                     <small class="equipos-calendario__movida">movida</small>
                                 {% endif %}
                             </td>
-                            <td>{{ visita.get_estado_display }}</td>
-                            <td>{{ visita.fecha_realizada|date:"d/m/Y"|default:"—" }}</td>
-                            <td>
+                            <td data-titulo="Estado">{{ visita.get_estado_display }}</td>
+                            <td data-titulo="Se hizo">{{ visita.fecha_realizada|date:"d/m/Y"|default:"—" }}</td>
+                            <td data-titulo="Orden">
                                 {% if visita.orden_id %}
                                     <a href="{% url 'orden_trabajo_equipos' visita.orden_id %}">
                                         {{ visita.orden.numero_orden }}
                                     </a>
                                 {% else %}—{% endif %}
                             </td>
-                            <td>{{ visita.observaciones|default:"" }}</td>
+                            <td data-titulo="Nota">{{ visita.observaciones|default:"" }}</td>
                         </tr>
                     {% empty %}
                         <tr>

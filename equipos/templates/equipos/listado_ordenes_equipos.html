@@ -25,6 +25,10 @@
     </div>
 
     <form class="equipos-listado__controles" method="get">
+        {% comment %} Los campos van en rejilla y los botones en su propia fila:
+           sueltos dentro del contenedor en columna salian uno debajo de otro,
+           cada uno del ancho entero de la pantalla. {% endcomment %}
+        <div class="equipos-listado__filtros equipos-listado__filtros--tres">
         <input type="search" name="q" value="{{ busqueda }}"
                class="formularioCampo-text"
                placeholder="Número de orden o tipo de equipo">
@@ -48,7 +52,9 @@
                 </option>
             {% endfor %}
         </select>
+        </div>
 
+        <div class="equipos-listado__filtro-acciones">
         <button type="submit" class="formularioBotones-boton">
             <i class="bi bi-search"></i>
             Buscar
@@ -64,6 +70,7 @@
             <i class="bi bi-plus-lg"></i>
             Nueva
         </a>
+        </div>
     </form>
 
     <div class="equipos-listado__tabla-contenedor">
@@ -83,18 +90,18 @@
             <tbody>
                 {% for orden in ordenes %}
                     <tr>
-                        <td>
+                        <td data-titulo="Orden">
                             <a href="{% url 'orden_trabajo_equipos' orden.pk %}">
                                 {{ orden.numero_orden }}
                             </a>
                         </td>
-                        <td>{{ orden.fecha|date:"d/m/Y" }}</td>
-                        <td>{{ orden.tipo.nombre }}</td>
-                        <td>{{ orden.get_clase_display }}</td>
-                        <td>{{ orden.total_equipos }}</td>
-                        <td>{{ orden.total_actividades }}</td>
-                        <td>{{ orden.operario.get_full_name|default:orden.operario.username }}</td>
-                        <td class="equipos-orden__estado equipos-orden__estado--{{ orden.estado }}">
+                        <td data-titulo="Fecha">{{ orden.fecha|date:"d/m/Y" }}</td>
+                        <td data-titulo="Tipo de equipo">{{ orden.tipo.nombre }}</td>
+                        <td data-titulo="Clase">{{ orden.get_clase_display }}</td>
+                        <td data-titulo="Equipos">{{ orden.total_equipos }}</td>
+                        <td data-titulo="Actividades">{{ orden.total_actividades }}</td>
+                        <td data-titulo="Operario">{{ orden.operario.get_full_name|default:orden.operario.username }}</td>
+                        <td data-titulo="Estado" class="equipos-orden__estado equipos-orden__estado--{{ orden.estado }}">
                             {{ orden.get_estado_display }}
                         </td>
                     </tr>

@@ -129,7 +129,7 @@
             <tbody data-filas-equipos>
                 {% for fila in equipos %}
                     <tr data-fila="{{ fila.pk }}">
-                        <td>
+                        <td data-titulo="Equipo">
                             <a href="{% url 'detalle_dispositivo_equipos' fila.dispositivo_id %}">
                                 {{ fila.dispositivo.codigo }}
                             </a>
@@ -137,10 +137,10 @@
                                 <small>{{ fila.dispositivo.marca.nombre }}</small>
                             {% endif %}
                         </td>
-                        <td>{{ fila.ambiente|default:"—" }}</td>
-                        <td>{{ fila.hora_inicio|time:"H:i"|default:"—" }}</td>
-                        <td>{{ fila.hora_final|time:"H:i"|default:"—" }}</td>
-                        <td>{{ fila.minutos|default:"—" }}</td>
+                        <td data-titulo="Ambiente">{{ fila.ambiente|default:"—" }}</td>
+                        <td data-titulo="Inicio">{{ fila.hora_inicio|time:"H:i"|default:"—" }}</td>
+                        <td data-titulo="Final">{{ fila.hora_final|time:"H:i"|default:"—" }}</td>
+                        <td data-titulo="Minutos">{{ fila.minutos|default:"—" }}</td>
                         {% if puede_editar %}
                             <td>
                                 <button type="button" class="equipos-orden__quitar"
