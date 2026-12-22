@@ -97,8 +97,8 @@ todavía lo usa alguien: una marca que acabó en un equipo de verdad se queda.
   área recibe el siguiente código de la nueva. Una etiqueta vieja
   (`DISP-00038`) se sigue encontrando en el buscador.
 - **Aislamiento entre áreas**: `prueba_bio1` no ve nada de Mantenimiento ni
-  de Soporte, y al revés. Una cuenta de superusuario sí ve las tres, así que
-  esto no se puede comprobar desde la suya.
+  de Soporte, y al revés. Una cuenta de superusuario tampoco: ve
+  solo el área de su ficha en RR.HH., y nada si no tiene.
 - **Numeración**: cada área lleva su propia serie con su prefijo —
   `TK-B-2026-0001`, `TK-M-2026-0001`, `TK-ST-2026-0001`. Dos áreas pueden
   tener el mismo correlativo el mismo año; el prefijo es lo que los separa.
