@@ -6134,6 +6134,15 @@ tbody tr:last-child .botonTablaBajar{
    --verde-oscuro: #0f766e;
    --rojo: #b91c1c;
 
+   /* El rojo como fondo de boton o icono, siempre con texto blanco encima.
+      Va aparte de --rojo, que es el de los textos y en oscuro es mas claro. */
+   --eq-rojo-fondo: #a71d2a;
+   --eq-rojo-fondo-hover: #c03644;
+
+   /* Al pasar el raton el boton se aclara un poco y conserva su texto. */
+   --eq-boton-hover: #4a525b;
+   --eq-verde-hover: #148a80;
+
    /* El mismo teal cuando va de texto o de borde en lugar de fondo. Como
       fondo, --verde-oscuro lleva texto blanco encima y se lee igual en los
       dos temas; como texto sobre el panel oscuro no se distingue del fondo,
@@ -6471,10 +6480,10 @@ a.equipos-submenu__opcion:hover {
 }
 
 .equipos-registro .errorlist {
-   background-color: rgba(220, 53, 69, .12);
-   border: .1rem solid rgba(220, 53, 69, .45);
+   background-color: var(--eq-aviso-fondo);
+   border: .1rem solid var(--eq-aviso-borde);
    border-radius: .5rem;
-   color: #a71d2a;
+   color: var(--eq-aviso-texto);
    font-size: 1.3rem;
    list-style: none;
    margin: 0;
@@ -6669,7 +6678,7 @@ a.equipos-submenu__opcion:hover {
 }
 
 .equipos-colores__boton:hover {
-   filter: brightness(1.1);
+   background-color: var(--eq-verde-hover);
 }
 
 .equipos-colores__lista {
@@ -7506,13 +7515,13 @@ table.dataTable tbody td.equipos-listado__vacio {
 }
 
 .equipos-baja__boton {
-   background-color: #a71d2a;
-   color: var(--blanco);
+   background-color: var(--eq-rojo-fondo);
+   color: #fff;
 }
 
 .equipos-baja__boton:hover {
-   background-color: #7f1d1d;
-   color: var(--blanco);
+   background-color: var(--eq-rojo-fondo-hover);
+   color: #fff;
 }
 
 /* El JS deshabilita la confirmacion tras aceptarla, para que un segundo clic
@@ -7756,10 +7765,10 @@ table.dataTable tbody td.equipos-listado__vacio {
 }
 .equipos-baja__advertencia {
    align-items: flex-start;
-   background-color: rgba(220, 53, 69, .12);
-   border: .1rem solid rgba(220, 53, 69, .45);
+   background-color: var(--eq-aviso-fondo);
+   border: .1rem solid var(--eq-aviso-borde);
    border-radius: 1.2rem;
-   color: #7f1d1d;
+   color: var(--eq-aviso-texto);
    display: flex;
    gap: 1.4rem;
    padding: 1.6rem;
@@ -7767,7 +7776,7 @@ table.dataTable tbody td.equipos-listado__vacio {
 
 .equipos-baja__advertencia > i {
    align-items: center;
-   background-color: #a71d2a;
+   background-color: var(--eq-rojo-fondo);
    border-radius: 50%;
    color: var(--blanco);
    display: inline-flex;
@@ -7788,7 +7797,7 @@ table.dataTable tbody td.equipos-listado__vacio {
       linear-gradient(135deg, rgba(167, 29, 42, .12), transparent 42%),
       var(--blanco);
    border: .1rem solid rgba(167, 29, 42, .38);
-   border-left: .5rem solid #a71d2a;
+   border-left: .5rem solid var(--eq-rojo-fondo);
    border-radius: 1.2rem;
    color: var(--negro);
    overflow: hidden;
@@ -7805,7 +7814,7 @@ table.dataTable tbody td.equipos-listado__vacio {
 
 .equipos-baja__resumen-icono {
    align-items: center;
-   background-color: #a71d2a;
+   background-color: var(--eq-rojo-fondo);
    border-radius: 1.2rem;
    color: #fff;
    display: inline-flex;
@@ -7840,8 +7849,8 @@ table.dataTable tbody td.equipos-listado__vacio {
 
 .equipos-baja__ficha {
    align-items: center;
-   background-color: #a71d2a;
-   border: .1rem solid #a71d2a;
+   background-color: var(--eq-rojo-fondo);
+   border: .1rem solid var(--eq-rojo-fondo);
    border-radius: 1rem;
    color: #fff;
    display: grid;
@@ -7854,8 +7863,8 @@ table.dataTable tbody td.equipos-listado__vacio {
 }
 
 .equipos-baja__ficha:hover {
-   background-color: #7f1d1d;
-   border-color: #7f1d1d;
+   background-color: var(--eq-rojo-fondo-hover);
+   border-color: var(--eq-rojo-fondo-hover);
    color: #fff;
    transform: translateY(-.1rem);
 }
@@ -7949,12 +7958,12 @@ table.dataTable tbody td.equipos-listado__vacio {
 
 .darkmode .equipos-baja__resumen {
    background:
-      linear-gradient(135deg, rgba(220, 53, 69, .13), transparent 42%),
+      linear-gradient(135deg, rgba(240, 120, 125, .2), transparent 42%),
       var(--blanco);
 }
 
 .darkmode .equipos-baja__resumen-etiqueta {
-   color: #fca5a5;
+   color: var(--eq-aviso-texto);
 }
 
 .darkmode .equipos-baja__resumen-datos > div {
@@ -10013,18 +10022,23 @@ form.equipos-catalogo__buscador {
 
    /* El rojo de #b91c1c no se distingue sobre fondo oscuro: se aclara solo lo
       necesario para que siga leyendose como rojo. */
-   --rojo: #f87171;
+   --rojo: #f58e8e;
+   --eq-rojo-fondo: #c2454b;
+   --eq-rojo-fondo-hover: #cd5358;
+
+   --eq-boton-hover: #f3f5f8;
+   --eq-verde-hover: #138077;
 
    /* Lo mismo con el teal cuando va de texto: #0f766e sobre el panel oscuro
       queda practicamente invisible. El fondo teal no se toca. */
    --eq-acento-texto: #5eead4;
 
-   --eq-aviso-fondo: rgba(220, 53, 69, .18);
-   --eq-aviso-borde: rgba(248, 113, 113, .55);
-   --eq-aviso-texto: #fca5a5;
+   --eq-aviso-fondo: rgba(240, 120, 125, .24);
+   --eq-aviso-borde: rgba(245, 142, 142, .7);
+   --eq-aviso-texto: #ffc2c2;
 
    --eq-estado-operativo: #4ade80;
-   --eq-estado-alta: #fca5a5;
+   --eq-estado-alta: #ffb3b3;
    --eq-estado-media: #fcd34d;
    --eq-estado-repuesto: #fdba74;
    --eq-estado-inactivo: #c3c8ce;
@@ -10135,7 +10149,7 @@ form.equipos-catalogo__buscador {
 
 .equipos-mantenimiento__boton-nueva {
    background-color: var(--verde-oscuro);
-   color: var(--eq-sobre-acento);
+   color: #fff;
 }
 
 .equipos-mantenimiento__bloque {
@@ -10421,8 +10435,8 @@ form.equipos-catalogo__buscador {
 .equipos-orden__estado--3 { color: var(--rojo); }
 
 .equipos-orden__cerrar {
-   background-color: var(--rojo);
-   color: var(--eq-sobre-acento);
+   background-color: var(--eq-rojo-fondo);
+   color: #fff;
 }
 
 .equipos-orden__observaciones {
@@ -10682,6 +10696,81 @@ form.equipos-catalogo__buscador {
    padding: 1.2rem 2rem;
    text-align: center;
    width: auto;
+}
+
+/* El hover del sistema cambia el fondo por el color del texto: aqui eso lo
+   dejaba igual que la pagina y el boton desaparecia. Dentro del modulo solo
+   se aclara, y el texto no cambia. */
+.equipos-pagina .formularioBotones-boton:hover {
+   background-color: var(--eq-boton-hover);
+   color: var(--colorTextoBoton);
+}
+
+.equipos-pagina .equipos-mantenimiento__boton-nueva:hover {
+   background-color: var(--eq-verde-hover);
+   color: #fff;
+}
+
+.equipos-pagina .equipos-orden__cerrar:hover,
+.equipos-pagina .equipos-baja__boton:not(:disabled):hover {
+   background-color: var(--eq-rojo-fondo-hover);
+   color: #fff;
+}
+
+.equipos-pagina .equipos-baja__boton:disabled:hover {
+   background-color: var(--colorTablaceldaBorde);
+   color: var(--colorTextoMenu);
+}
+
+/* Los que van sobre fondo de panel (limpiar, cancelar) no son oscuros: se
+   marcan con el mismo gris que usa el menu. */
+.equipos-pagina .equipos-accion-rapida:hover,
+.equipos-pagina .equipos-registro__boton--secundario:hover,
+.equipos-pagina .equipos-listado__boton-filtro--secundario:hover {
+   background-color: var(--colorMenuHover);
+   color: var(--colorMenuTextoHover);
+}
+
+.darkmode .equipos-pagina .equipos-accion-rapida:hover,
+.darkmode .equipos-pagina .equipos-registro__boton--secundario:hover,
+.darkmode .equipos-pagina .equipos-listado__boton-filtro--secundario:hover {
+   background-color: var(--gris-claro);
+}
+
+/* El gris de las notas se pierde sobre el fondo rojizo. */
+.equipos-mantenimiento__bloque--alerta .equipos-mantenimiento__vacio {
+   color: var(--eq-aviso-texto);
+}
+
+/* ----- TimeGrid en modo oscuro -----
+   La libreria trae sus colores en variables y solo para fondo claro. Se
+   sustituyen aqui, dentro de la caja de este modulo: ni la libreria ni la
+   agenda medica, que tambien la usa, se enteran. */
+.darkmode .equipos-calendario-timegrid .tg-container {
+   --tg-color-primary: #6ea8fe;
+   --tg-color-primary-hover: rgba(110, 168, 254, .2);
+   --tg-color-primary-active: #2f6fdb;
+   --tg-color-month-stripe: rgba(255, 255, 255, .03);
+   --tg-color-month-groups-border: rgba(255, 255, 255, .22);
+   --tg-color-month-group-background: rgba(74, 222, 128, .16);
+   --tg-color-border: #4b525a;
+   --tg-color-border-active: #5eead4;
+   --tg-color-background: var(--eq-panel);
+   --tg-color-header-background: rgba(255, 255, 255, .07);
+   --tg-color-time-background: rgba(255, 255, 255, .05);
+   --tg-color-text: #eef0f2;
+   --tg-color-text-secondary: #8b939d;
+   border: .1rem solid var(--eq-borde-campo);
+   color: var(--tg-color-text);
+}
+
+.darkmode .equipos-calendario-timegrid .tg-navigation button {
+   color: var(--tg-color-text);
+}
+
+/* Este icono trae el negro escrito dentro del dibujo. */
+.darkmode .equipos-calendario-timegrid .tg-month-entry-total svg {
+   filter: invert(1);
 }
 
 /* La rejilla del calendario tiene un ancho minimo propio, de la libreria.
@@ -10973,10 +11062,15 @@ form.equipos-catalogo__buscador {
    ===================================================================== */
 
 .atencion-tecnica {
-   --at-boton-fondo: #0f766e;
+   /* En claro los botones van en el mismo negro que el resto del sistema; el
+      verde queda para el modo oscuro. */
+   --at-boton-normal: #2f343a;
+   --at-boton-normal-texto: #ffffff;
+   --at-boton-fondo: #2f343a;
    --at-boton-texto: #ffffff;
-   --at-boton-fondo-hover: #115e56;
-   --at-boton-borde: #0f766e;
+   --at-boton-fondo-hover: #4a525b;
+   --at-boton-normal-hover: #4a525b;
+   --at-boton-borde: #2f343a;
 
    --at-aviso-fondo: rgba(15, 118, 110, .10);
    --at-aviso-borde: rgba(15, 118, 110, .45);
@@ -10985,6 +11079,7 @@ form.equipos-catalogo__buscador {
    --at-dato-fijo: #0f766e;
    --at-encabezado: #0f766e;
    --at-panel: rgba(255, 255, 255, .55);
+   --at-linea: #0f766e;
    --at-peligro: #b91c1c;
    --at-peligro-fondo: rgba(185, 28, 28, .10);
 }
@@ -10992,6 +11087,9 @@ form.equipos-catalogo__buscador {
 .darkmode .atencion-tecnica {
    /* El teal oscuro de fondo se lee igual en los dos temas; lo que cambia es
       el teal cuando va de texto, que sobre el panel oscuro desaparece. */
+   --at-boton-normal: transparent;
+   --at-boton-normal-texto: #5eead4;
+   --at-boton-normal-hover: #14b8a6;
    --at-boton-fondo: #14b8a6;
    --at-boton-texto: #11201f;
    --at-boton-fondo-hover: #2dd4bf;
@@ -11004,8 +11102,9 @@ form.equipos-catalogo__buscador {
    --at-dato-fijo: #5eead4;
    --at-encabezado: #5eead4;
    --at-panel: rgba(255, 255, 255, .04);
-   --at-peligro: #f87171;
-   --at-peligro-fondo: rgba(248, 113, 113, .12);
+   --at-linea: #14b8a6;
+   --at-peligro: #f58e8e;
+   --at-peligro-fondo: rgba(245, 142, 142, .16);
 }
 
 /* El contador del menu. Vive fuera de .atencion-tecnica porque el menu no
@@ -11039,10 +11138,10 @@ form.equipos-catalogo__buscador {
 
 .atencion-tecnica__boton {
    align-items: center;
-   background: transparent;
+   background: var(--at-boton-normal);
    border: 1px solid var(--at-boton-borde);
    border-radius: 6px;
-   color: var(--at-dato-fijo);
+   color: var(--at-boton-normal-texto);
    cursor: pointer;
    display: inline-flex;
    font-family: inherit;
@@ -11059,7 +11158,8 @@ form.equipos-catalogo__buscador {
 
 .atencion-tecnica__boton:hover,
 .atencion-tecnica__boton:focus-visible {
-   background: var(--at-boton-fondo);
+   background: var(--at-boton-normal-hover);
+   border-color: var(--at-boton-normal-hover);
    color: var(--at-boton-texto);
 }
 
@@ -11079,13 +11179,15 @@ form.equipos-catalogo__buscador {
 }
 
 .atencion-tecnica__boton--peligro {
+   background: transparent;
    border-color: var(--at-peligro);
    color: var(--at-peligro);
 }
 
 .atencion-tecnica__boton--peligro:hover,
 .atencion-tecnica__boton--peligro:focus-visible {
-   background: var(--at-peligro);
+   background: var(--eq-rojo-fondo-hover);
+   border-color: var(--eq-rojo-fondo-hover);
    color: #fff;
 }
 
@@ -11137,7 +11239,7 @@ form.equipos-catalogo__buscador {
 }
 
 .atencion-tecnica__tabla thead th {
-   border-bottom: 2px solid var(--at-boton-borde);
+   border-bottom: 2px solid var(--at-linea);
    color: var(--at-encabezado);
    font-family: var(--fuenteTablaTitulo);
    font-size: 1.3rem;
