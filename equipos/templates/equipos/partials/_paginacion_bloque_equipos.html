@@ -1,0 +1,28 @@
+{% comment %} Paginacion de un bloque suelto.
+
+   `bloque` trae la pagina, el nombre de su parametro GET y la direccion con
+   los demas parametros ya puestos. En una pantalla con varias listas, cada
+   una necesita su propio parametro: con uno solo, avanzar en una devolveria
+   las otras a su primera pagina.
+{% endcomment %}
+{% if bloque.pagina.has_other_pages %}
+    <nav class="equipos-listado__paginacion equipos-mantenimiento__paginacion"
+         aria-label="Páginas de este bloque">
+        {% if bloque.pagina.has_previous %}
+            <a href="?{{ bloque.querystring }}{{ bloque.parametro }}={{ bloque.pagina.previous_page_number }}"
+               aria-label="Página anterior">
+                <i class="bi bi-chevron-left"></i>
+            </a>
+        {% endif %}
+        <span>
+            {{ bloque.pagina.number }} de {{ bloque.pagina.paginator.num_pages }}
+            · {{ bloque.pagina.paginator.count }}
+        </span>
+        {% if bloque.pagina.has_next %}
+            <a href="?{{ bloque.querystring }}{{ bloque.parametro }}={{ bloque.pagina.next_page_number }}"
+               aria-label="Página siguiente">
+                <i class="bi bi-chevron-right"></i>
+            </a>
+        {% endif %}
+    </nav>
+{% endif %}

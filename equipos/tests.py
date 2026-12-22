@@ -3171,6 +3171,50 @@ class AislamientoPorAreaTests(TestCase):
         self.assertIn(doble, respuesta.context["responsables"])
         self.assertEqual(respuesta.context["responsable_elegido"], doble)
 
+    def test_el_inventario_tampoco_muestra_los_equipos_de_otra_area(self):
+        """El listado se veia entero desde cualquier cuenta.
+
+        Quien es de Soporte Tecnologico tenia delante los rayos X de
+        Biomedico y las lavadoras de Mantenimiento. El area del equipo sale
+        de la categoria de su tipo, asi que la regla ya existia: lo que
+        faltaba era aplicarla al inventario.
+        """
+        # Cuentas nuevas: el tipo de equipo que crea el ayudante lleva el pk
+        # de quien lo pide en el nombre, y el nombre es unico.
+        duenio_a = User.objects.create_user("zz_inv_a", password="x")
+        duenio_b = User.objects.create_user("zz_inv_b", password="x")
+
+        medico = _dispositivo_de_prueba(duenio_a, categoria="MEDICO")
+        medico.area = self.u_bio
+        medico.save()
+
+        informatico = _dispositivo_de_prueba(duenio_b, categoria="INFORMATICA")
+        informatico.area = self.u_soporte
+        informatico.save()
+
+        self.client.force_login(self.usuario_soporte)
+        respuesta = self.client.get(reverse("listado_dispositivos_equipos"))
+        vistos = list(respuesta.context["dispositivos"])
+
+        self.assertIn(informatico, vistos)
+        self.assertNotIn(medico, vistos)
+
+    def test_el_equipo_sin_area_lo_ve_todo_el_mundo(self):
+        """Si solo lo viera su area, que no tiene, no lo veria nadie.
+
+        Un aparato que nadie clasifico se quedaria invisible para siempre y
+        sin forma de arreglarlo. Verlo es justo lo que permite clasificarlo.
+        """
+        duenio = User.objects.create_user("zz_inv_huerfano", password="x")
+        huerfano = _dispositivo_de_prueba(duenio, categoria="MEDICO")
+        huerfano.area = None
+        huerfano.save()
+
+        self.client.force_login(self.usuario_soporte)
+        respuesta = self.client.get(reverse("listado_dispositivos_equipos"))
+
+        self.assertIn(huerfano, list(respuesta.context["dispositivos"]))
+
 
 class ArrastreDeVisitasTests(TestCase):
     """Lo no realizado pasa al dia siguiente sin perder de donde venia."""

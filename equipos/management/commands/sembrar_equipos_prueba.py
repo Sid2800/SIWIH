@@ -49,10 +49,14 @@ La guia del procedimiento equivalente a mano, desde el panel de
 administracion, esta en `docs/pruebas-locales-equipos.md`.
 """
 
+import unicodedata
+from datetime import timedelta
+
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.utils import timezone
 
 from core.constants.choices_constants import (
     AlcanceUsuario,
@@ -92,6 +96,15 @@ ROL_DE_MANTENIMIENTO = "digitador"
 UNIDAD_DEL_ROL = "EQ"
 
 HOSTS_LOCALES = {"", "localhost", "127.0.0.1", "::1"}
+
+
+def _sin_tildes(texto):
+    """Compara nombres de catalogo sin depender de como se escribieron."""
+    return "".join(
+        letra
+        for letra in unicodedata.normalize("NFKD", (texto or "").upper())
+        if not unicodedata.combining(letra)
+    )
 
 # Personal que se registra, por area. El tercer dato es el tipo de personal no
 # clinico: los tecnicos atienden encargos, los solicitantes solo los piden.
@@ -216,6 +229,43 @@ CATALOGO = [
         "EPSON": ["L3250", "L5290"],
     }),
 ]
+
+# Lo que cuesta y cuanto dura, por categoria. El formulario de alta pide
+# estos datos y la ficha del equipo los muestra; sin ellos la pantalla de
+# detalle sale llena de "INDEFINIDO" y no se puede juzgar como se ve de
+# verdad. Son ordenes de magnitud, no precios reales.
+# (costo en lempiras, vida util en anios)
+COSTO_POR_CATEGORIA = {
+    "MEDICO": (450_000, 10),
+    "INDUSTRIAL": (85_000, 12),
+    "INFORMATICA": (18_000, 5),
+    "INFRAESTRUCTURA": (60_000, 15),
+    "MOBILIARIO CLINICO": (4_500, 20),
+    "ELECTRICO": (120_000, 15),
+}
+
+# Donde esta cada equipo. Un ultrasonido no vive en Admision: vive en la
+# sala donde se usa, y quien responde por el es de esa sala. Sembrarlos
+# todos en la primera ubicacion de la lista hacia que el inventario entero
+# dijera "[NO CLINICA] ADMISION", que no se parece a nada real.
+#
+# El valor es un trozo del nombre de la ubicacion, sin tildes: se busca por
+# coincidencia para no depender de como este escrito el catalogo.
+UBICACION_POR_TIPO = {
+    "ULTRASONIDO": "GINECOLOG",
+    "DESFIBRILADOR": "OBSERVACION DE ADULTOS",
+    "AUTOCLAVE": "QUIROFANO",
+    "INCUBADORA NEONATAL": "NEONATOLOG",
+    "BOMBA DE INFUSION": "MEDICINA DE MUJERES",
+    "MONITOR DE SIGNOS VITALES": "QUIROFANO",
+    "ASPIRADOR DE SECRECIONES": "LABOR Y PARTO",
+    "RAYOS X": "IMAGENOLOGIA",
+    "RAYOS X PORTATIL": "OBSERVACION DE ADULTOS",
+    "REFRIGERADORA DE VACUNAS": "FARMACIA",
+    "COMPUTADORA DE ESCRITORIO": "ESTADISTICA",
+    "IMPRESORA MULTIFUNCIONAL": "ADMISION",
+    "LAVADORA INDUSTRIAL": "SALA",
+}
 
 # Los aparatos: (tipo, cuantos). El area responsable no se escribe aqui
 # porque no es nuestra de decidir: sale de la categoria del tipo, que es
@@ -547,22 +597,45 @@ class Command(BaseCommand):
                     self._crear_equipo(tipo, next(fichas), autor, proveedor)
                 )
 
+        # Una version anterior sembraba de mas en algunos tipos, porque
+        # contaba por posicion de la ficha. Esos sobrantes siguen en la base y
+        # son relleno util para la paginacion, pero quedarian a medio llenar
+        # si solo se completaran los que esta corrida maneja.
+        for equipo in Dispositivo.objects.filter(
+            observaciones__startswith=MARCA_OBSERVACION
+        ).select_related("tipo__categoria"):
+            if equipo not in creados:
+                self._completar_equipo(equipo, autor)
+                creados.append(equipo)
+
         for posicion, equipo in enumerate(creados):
+            donde = self._ubicacion_para(equipo.tipo, ubicacion)
             # No se usa get_or_create: la condicion que identifica a la
             # asignacion vigente es `fecha_fin` nula, y eso es un filtro,
             # no un valor que se pueda pasar al constructor.
-            ya_asignado = AsignacionDispositivo.objects.filter(
+            vigente = AsignacionDispositivo.objects.filter(
                 dispositivo=equipo, fecha_fin__isnull=True
-            ).exists()
-            if not ya_asignado:
+            ).first()
+            if vigente is None:
                 AsignacionDispositivo.objects.create(
                     dispositivo=equipo,
-                    ubicacion=ubicacion,
+                    ubicacion=donde,
                     responsable=responsables[posicion % len(responsables)],
                     observaciones=MARCA_OBSERVACION,
                     creado_por=autor,
                     modificado_por=autor,
                 )
+            elif (
+                vigente.ubicacion_id != donde.pk
+                and vigente.observaciones == MARCA_OBSERVACION
+            ):
+                # Se corrige la ubicacion de lo que sembro una version
+                # anterior, que ponia todo en la primera de la lista. Solo
+                # la de las asignaciones marcadas: la que movio una persona
+                # no se toca.
+                vigente.ubicacion = donde
+                vigente.modificado_por = autor
+                vigente.save()
         return creados
 
     def _fichas_libres(self):
@@ -578,25 +651,60 @@ class Command(BaseCommand):
         raise CommandError("Se agoto el rango de fichas de prueba.")
 
     def _completar_equipo(self, equipo, autor):
-        """Le pone marca y modelo a un equipo que se sembro sin ellos.
+        """Le pone lo que falte a un equipo sembrado por una version anterior.
 
         Se completa en vez de obligar a borrar y volver a sembrar, que se
         llevaria por delante los encargos y las ordenes que el usuario ya
         hizo sobre esos equipos.
         """
+        cambios = False
         modelo = self._modelo_de(equipo.tipo)
         if equipo.marca_id is None and modelo is not None:
             equipo.marca = modelo.marca
             equipo.modelo = modelo
+            cambios = True
+
+        if not equipo.numero_serie:
+            self._poner_ficha_tecnica(equipo)
+            cambios = True
+
+        if cambios:
             equipo.modificado_por = autor
             equipo.save()
+
+    def _poner_ficha_tecnica(self, equipo):
+        """Serie, inventario, fecha, costo y vida util.
+
+        El formulario de alta los pide y la ficha del equipo los muestra.
+        Sin ellos la pantalla de detalle sale llena de "INDEFINIDO" y no se
+        puede ver como queda de verdad.
+
+        Todo sale del numero de ficha, que ya es unico: asi dos corridas del
+        comando no se pelean por una serie repetida.
+        """
+        numero = "".join(
+            c for c in (equipo.inventario_numero_ficha or "") if c.isdigit()
+        )
+        costo, vida = COSTO_POR_CATEGORIA.get(
+            equipo.tipo.categoria.nombre, (10_000, 10)
+        )
+
+        equipo.numero_serie = f"SN-PRUEBA-{numero}"
+        equipo.inventario_bienes_nacionales = f"BN-{numero}"
+        # Escalonadas hacia atras para que la garantia y la vida util no
+        # salgan todas iguales el mismo dia.
+        equipo.fecha_instalacion = timezone.localdate() - timedelta(
+            days=30 * (int(numero[-2:] or 0) % 48)
+        )
+        equipo.costo_adquisicion = costo
+        equipo.vida_util_anios = vida
 
     def _crear_equipo(self, tipo, ficha, autor, proveedor):
         # La marca y el modelo salen del catalogo que acaba de sembrarse.
         # Dejarlos en nulo, como quedaban antes, era justo lo que rompia el
         # filtrado: un equipo sin marca no aparece al filtrar por ninguna.
         modelo = self._modelo_de(tipo)
-        return Dispositivo.objects.create(
+        equipo = Dispositivo(
             tipo=tipo,
             marca=modelo.marca if modelo else None,
             modelo=modelo,
@@ -610,6 +718,9 @@ class Command(BaseCommand):
             creado_por=autor,
             modificado_por=autor,
         )
+        self._poner_ficha_tecnica(equipo)
+        equipo.save()
+        return equipo
 
     def _modelo_de(self, tipo):
         """Un modelo cualquiera del tipo, para no dejar el equipo sin marca."""
@@ -627,6 +738,30 @@ class Command(BaseCommand):
                 "«manage.py poblar_ubicaciones»."
             )
         return ubicacion
+
+    def _ubicacion_para(self, tipo, por_defecto):
+        """La sala donde se usa ese equipo, si se reconoce; si no, la de todos.
+
+        Se compara contra el texto de la ubicacion y no contra una llave
+        porque el catalogo de ubicaciones es del hospital: sus nombres se
+        escriben con tildes, con prefijo y a veces repetidos, y cualquier
+        llave que inventaramos aqui se desincronizaria a la primera.
+        """
+        buscado = UBICACION_POR_TIPO.get(tipo.nombre)
+        if not buscado:
+            return por_defecto
+
+        for ubicacion in self._ubicaciones():
+            if buscado in _sin_tildes(str(ubicacion)):
+                return ubicacion
+        return por_defecto
+
+    def _ubicaciones(self):
+        if not hasattr(self, "_cache_ubicaciones"):
+            self._cache_ubicaciones = list(
+                ExpedienteUbicacion.objects.order_by("pk")
+            )
+        return self._cache_ubicaciones
 
     def _sembrar_encargo(self, equipos, personas):
         """Un encargo ya abierto, para que el bloqueo se vea sin pedir nada.

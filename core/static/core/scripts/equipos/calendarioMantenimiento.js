@@ -195,15 +195,49 @@
         lista.replaceChildren();
 
         // Las que no caben en la rejilla igual se pueden accionar desde aqui.
-        entradas
+        const pendientes = entradas
             .concat((sinLugar || []).map(function (datos) { return { data: datos }; }))
-            .filter(function (entrada) { return entrada.data.pendiente; })
-            .forEach(function (entrada) { lista.appendChild(fila(entrada)); });
+            .filter(function (entrada) { return entrada.data.pendiente; });
+
+        // El mes viene entero del servidor, de modo que el recorte se hace
+        // aqui. Son las mismas filas por pagina que elige el selector: una
+        // lista de cincuenta visitas debajo del calendario no se lee.
+        const porPagina = Number(lista.dataset.porPagina) || 10;
+        const boton = pagina.querySelector('[data-ver-todas]');
+        let completa = false;
+
+        function dibujar() {
+            lista.replaceChildren();
+            const visibles = completa ? pendientes : pendientes.slice(0, porPagina);
+            visibles.forEach(function (entrada) {
+                lista.appendChild(fila(entrada));
+            });
+
+            if (!boton) {
+                return;
+            }
+            boton.hidden = pendientes.length <= porPagina;
+            boton.textContent = completa
+                ? 'Ver solo las primeras ' + porPagina
+                : 'Ver las ' + pendientes.length + ' pendientes';
+        }
+
+        if (boton) {
+            // Se asigna en vez de escuchar: al cambiar de mes esta funcion
+            // corre de nuevo con otra lista, y un escucha anadido se quedaria
+            // mirando la lista del mes anterior.
+            boton.onclick = function () {
+                completa = !completa;
+                dibujar();
+            };
+        }
+
+        dibujar();
 
         const vacio = pagina.querySelector('[data-pendientes-vacio]');
 
         if (vacio) {
-            vacio.hidden = lista.children.length > 0;
+            vacio.hidden = pendientes.length > 0;
         }
     }
 

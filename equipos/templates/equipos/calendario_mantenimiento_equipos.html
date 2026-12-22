@@ -78,6 +78,8 @@
                     </li>
                 {% endfor %}
             </ul>
+
+            {% include "equipos/partials/_paginacion_bloque_equipos.html" with bloque=bloque_atrasadas %}
         </section>
     {% endif %}
 
@@ -88,12 +90,25 @@
         <header class="equipos-mantenimiento__bloque-titulo">
             <h3 class="sin-margen">Pendientes del mes</h3>
         </header>
-        <ul class="equipos-calendario__visitas" data-pendientes></ul>
+        {% comment %} El script recorta la lista a este numero y deja un boton
+           para ver el resto: las visitas del mes las trae el por AJAX, asi
+           que no hay forma de paginarlas desde el servidor. {% endcomment %}
+        <ul class="equipos-calendario__visitas"
+            data-pendientes
+            data-por-pagina="{{ por_pagina }}"></ul>
+        <button type="button"
+                class="formularioBotones-boton equipos-calendario__ver-todas"
+                data-ver-todas
+                hidden></button>
         <p class="equipos-mantenimiento__vacio" data-pendientes-vacio hidden>
             {{ responsable_elegido.get_full_name|default:responsable_elegido.username }}
             no tiene visitas pendientes este mes.
         </p>
     </section>
+
+    <div class="equipos-mantenimiento__pie-superior">
+        {% include "equipos/partials/_por_pagina_equipos.html" %}
+    </div>
 
     <p class="equipos-calendario__aviso" data-aviso role="status" aria-live="polite"></p>
 </div>
@@ -104,4 +119,5 @@
 <script src="{% static 'core/timegridjs/js/core/icons.js' %}"></script>
 <script src="{% static 'core/timegridjs/js/core/index.js' %}"></script>
 <script src="{% static 'core/scripts/equipos/calendarioMantenimiento.js' %}"></script>
+<script src="{% static 'core/scripts/equipos/porPagina.js' %}"></script>
 {% endblock extra_js %}

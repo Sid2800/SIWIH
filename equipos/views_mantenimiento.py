@@ -123,9 +123,14 @@ def _cuerpo_json(request):
 def panel_mantenimiento(request):
     """Lo que hace falta saber al empezar el dia.
 
-    Lo atrasado va primero y sin paginar: es la unica lista cuya longitud es
-    en si misma la noticia. Si hay cuarenta preventivos vencidos, verlos de
-    diez en diez lo esconde.
+    Las cuatro listas se paginan por separado, cada una con su parametro:
+    moverlas todas con una sola «pagina» dejaria al usuario sin forma de
+    avanzar en una sin perder el sitio en las otras.
+
+    Lo atrasado conserva su contador aparte del listado. La longitud de esa
+    lista es en si misma la noticia -cuarenta preventivos vencidos son una
+    alarma, no una pagina- y por eso el numero se ve entero aunque las filas
+    vengan de diez en diez.
     """
     hoy = timezone.localdate()
     # Antes de leer nada: lo que no se hizo ayer pasa a hoy, y la lista de
@@ -181,20 +186,53 @@ def panel_mantenimiento(request):
     if areas is not None:
         sin_plan = sin_plan.filter(area__nombre_unidad__in=areas)
 
+    # Cada bloque se pagina por separado y con su propio parametro: son
+    # cuatro listas en una pantalla, y una sola «pagina» las moveria todas a
+    # la vez. El tamano si es comun, el que elige el selector de arriba.
+    cuantas = tamano_de_pagina(request)
+
+    def bloque(filas, parametro):
+        """La pagina de una lista, con lo que su paginador necesita.
+
+        La direccion que llevan sus enlaces conserva los demas parametros,
+        incluidas las paginas de los otros bloques: avanzar en una lista no
+        puede devolver las otras tres a su primera pagina.
+        """
+        otros = request.GET.copy()
+        otros.pop(parametro, None)
+        cadena = otros.urlencode()
+        return {
+            "pagina": Paginator(filas, cuantas).get_page(
+                request.GET.get(parametro)
+            ),
+            "parametro": parametro,
+            "querystring": f"{cadena}&" if cadena else "",
+        }
+
+    bloque_atrasadas = bloque(atrasadas, "p_atrasadas")
+    bloque_proximas = bloque(proximas, "p_proximas")
+    bloque_abiertas = bloque(abiertas, "p_abiertas")
+    bloque_sin_plan = bloque(sin_plan, "p_sin_plan")
+
     return render(
         request,
         "equipos/panel_mantenimiento_equipos.html",
         {
             "titulo": "Mantenimiento",
             "hoy": hoy,
-            "atrasadas": atrasadas,
-            "total_atrasadas": atrasadas.count(),
-            "proximas": proximas,
+            "atrasadas": bloque_atrasadas["pagina"].object_list,
+            "bloque_atrasadas": bloque_atrasadas,
+            "total_atrasadas": bloque_atrasadas["pagina"].paginator.count,
+            "proximas": bloque_proximas["pagina"].object_list,
+            "bloque_proximas": bloque_proximas,
             "dias_horizonte": DIAS_DE_HORIZONTE_DEL_PANEL,
-            "ordenes_abiertas": abiertas,
-            "sin_plan": sin_plan[:50],
-            "total_sin_plan": sin_plan.count(),
+            "ordenes_abiertas": bloque_abiertas["pagina"].object_list,
+            "bloque_abiertas": bloque_abiertas,
+            "sin_plan": bloque_sin_plan["pagina"].object_list,
+            "bloque_sin_plan": bloque_sin_plan,
+            "total_sin_plan": bloque_sin_plan["pagina"].paginator.count,
             "responsables": usuarios_de_mantenimiento(),
+            **contexto_de_pagina(request),
         },
     )
 
@@ -277,6 +315,22 @@ def calendario_mantenimiento(request):
     areas = areas_visibles(request.user)
     elegido, responsables = _responsable_del_calendario(request, areas)
 
+    # Lo atrasado se pagina igual que en el panel. Las visitas del mes las
+    # trae el script y se recortan alli, con el mismo tamano: el servidor no
+    # las dibuja.
+    atrasadas = visitas_atrasadas(elegido, areas=areas)
+    cuantas = tamano_de_pagina(request)
+    otros = request.GET.copy()
+    otros.pop("p_atrasadas", None)
+    cadena = otros.urlencode()
+    bloque_atrasadas = {
+        "pagina": Paginator(atrasadas, cuantas).get_page(
+            request.GET.get("p_atrasadas")
+        ),
+        "parametro": "p_atrasadas",
+        "querystring": f"{cadena}&" if cadena else "",
+    }
+
     return render(
         request,
         "equipos/calendario_mantenimiento_equipos.html",
@@ -286,7 +340,9 @@ def calendario_mantenimiento(request):
             "mes": primero,
             "responsable_elegido": elegido,
             "responsables": responsables,
-            "atrasadas": visitas_atrasadas(elegido, areas=areas),
+            "atrasadas": bloque_atrasadas["pagina"].object_list,
+            "bloque_atrasadas": bloque_atrasadas,
+            **contexto_de_pagina(request),
         },
     )
 

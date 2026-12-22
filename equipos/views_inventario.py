@@ -31,7 +31,11 @@ from .permisos import (
     puede_gestionar_mantenimiento_equipos,
     puede_visualizar_equipos,
 )
-from .services.area_service import AREAS_DE_MANTENIMIENTO, unidad_de
+from .services.area_service import (
+    AREAS_DE_MANTENIMIENTO,
+    areas_del_usuario,
+    unidad_de,
+)
 from .services.calendario_service import crear_plan
 from .services.garantia_service import calcular_estado_garantia
 from .services.ticket_service import enlazar_equipo_al_ticket
@@ -396,6 +400,25 @@ def _areas_para_filtro():
     ).order_by("nombre_unidad")
 
 
+def _acotar_al_area(dispositivos, user):
+    """Deja solo los equipos del area del usuario, y los que no tienen area.
+
+    El inventario se veia entero desde cualquier cuenta: quien es de Soporte
+    Tecnologico tenia delante los rayos X de Biomedico y las lavadoras de
+    Mantenimiento. El area de un equipo sale de la categoria de su tipo, asi
+    que la regla ya estaba escrita; lo que faltaba era aplicarla aqui.
+
+    El equipo sin area lo ve todo el mundo a proposito. No es de nadie, y si
+    solo lo viera su area -que no tiene- no lo veria nadie: se quedaria
+    invisible para siempre y sin forma de clasificarlo. Verlo es justo lo que
+    permite arreglarlo.
+    """
+    areas = areas_del_usuario(user)
+    return dispositivos.filter(
+        Q(area__nombre_unidad__in=areas) | Q(area__isnull=True)
+    )
+
+
 def _obtener_dispositivos_base():
     # Query base compartida por listado y busqueda.
     return Dispositivo.objects.select_related(
@@ -471,7 +494,7 @@ def listado_dispositivos(request):
     filtro_area = request.GET.get("area", "").strip()
 
     dispositivos = _aplicar_busqueda_dispositivos(
-        _obtener_dispositivos_base(),
+        _acotar_al_area(_obtener_dispositivos_base(), request.user),
         consulta,
     )
 
@@ -853,7 +876,7 @@ def buscar_dispositivo(request):
 
     if consulta or filtro_area:
         dispositivos = _aplicar_busqueda_dispositivos(
-            _obtener_dispositivos_base(),
+            _acotar_al_area(_obtener_dispositivos_base(), request.user),
             consulta,
         )
 

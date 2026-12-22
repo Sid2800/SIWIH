@@ -24,6 +24,10 @@
         </div>
     </div>
 
+    <div class="equipos-mantenimiento__pie-superior">
+        {% include "equipos/partials/_por_pagina_equipos.html" %}
+    </div>
+
     <div class="equipos-mantenimiento__accesos">
         <a class="formularioBotones-boton"
            href="{% url 'calendario_mantenimiento_equipos' %}">
@@ -88,6 +92,8 @@
                     {% endfor %}
                 </tbody>
             </table>
+
+            {% include "equipos/partials/_paginacion_bloque_equipos.html" with bloque=bloque_atrasadas %}
         {% else %}
             <p class="equipos-mantenimiento__vacio">
                 Nada atrasado. Todos los preventivos están al día.
@@ -135,6 +141,8 @@
                     {% endfor %}
                 </tbody>
             </table>
+
+            {% include "equipos/partials/_paginacion_bloque_equipos.html" with bloque=bloque_proximas %}
         {% else %}
             <p class="equipos-mantenimiento__vacio">
                 No hay preventivos programados en las próximas dos semanas.
@@ -179,6 +187,8 @@
                     {% endfor %}
                 </tbody>
             </table>
+
+            {% include "equipos/partials/_paginacion_bloque_equipos.html" with bloque=bloque_abiertas %}
         {% else %}
             <p class="equipos-mantenimiento__vacio">No hay órdenes abiertas.</p>
         {% endif %}
@@ -228,11 +238,8 @@
                     {% endfor %}
                 </tbody>
             </table>
-            {% if total_sin_plan > sin_plan|length %}
-                <p class="equipos-mantenimiento__nota">
-                    Se muestran {{ sin_plan|length }} de {{ total_sin_plan }}.
-                </p>
-            {% endif %}
+
+            {% include "equipos/partials/_paginacion_bloque_equipos.html" with bloque=bloque_sin_plan %}
         {% else %}
             <p class="equipos-mantenimiento__vacio">
                 Todos los equipos con frecuencia tienen su plan.
@@ -243,5 +250,6 @@
 {% endblock content %}
 {% block extra_js %}
 <div data-alertas-url="{% url 'alertas_mantenimiento_equipos' %}" hidden></div>
+<script src="{% static 'core/scripts/equipos/porPagina.js' %}"></script>
 <script src="{% static 'core/scripts/equipos/alertasMantenimiento.js' %}"></script>
 {% endblock extra_js %}

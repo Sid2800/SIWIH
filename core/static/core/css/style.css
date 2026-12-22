@@ -10647,6 +10647,15 @@ form.equipos-catalogo__buscador {
    width: auto;
 }
 
+/* La rejilla del calendario tiene un ancho minimo propio, de la libreria.
+   En un telefono empujaba la pagina entera 177px a la derecha. Se le deja
+   su ancho y se le pone barra dentro de su caja: la libreria no se toca,
+   solo el hueco donde vive. */
+.equipos-calendario-timegrid {
+   max-width: 100%;
+   overflow-x: auto;
+}
+
 /* ----- Selector de filas por pagina ----- */
 .equipos-listado__por-pagina {
    align-items: center;
@@ -10661,9 +10670,20 @@ form.equipos-catalogo__buscador {
    white-space: nowrap;
 }
 
+/* El select del sistema trae `flex: 1`, pensado para un campo de
+   formulario que ocupa su fila. Aqui son dos digitos. */
 .equipos-listado__por-pagina .formularioCampo-select {
+   flex: 0 0 auto;
    min-width: 8rem;
    width: auto;
+}
+
+/* La franja donde vive el selector cuando la pantalla no tiene pie: va a la
+   derecha, que es donde se busca un control de este tipo. */
+.equipos-mantenimiento__pie-superior {
+   display: flex;
+   justify-content: flex-end;
+   margin-bottom: 1.2rem;
 }
 
 /* Con JavaScript el propio cambio del selector lo aplica y el boton sobra.
