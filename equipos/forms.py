@@ -782,9 +782,7 @@ class DispositivoCreateForm(forms.ModelForm):
                 responsables = responsables.filter(
                     pk__in=usuarios_en_areas(areas)
                 )
-            self.fields["responsable_plan"].queryset = responsables
-            self.fields["responsable_plan"].label_from_instance = _nombre_de_usuario
-            self.fields["responsable_plan"].empty_label = "Seleccione el responsable"
+            ofrecer_responsables(self, "responsable_plan", responsables)
 
         # F/ se muestra como prefijo fijo en el HTML; el usuario solo edita
         # los digitos. Al guardar, el normalizador vuelve a agregarlo.
@@ -1913,6 +1911,34 @@ def usuarios_de_mantenimiento():
     )
 
 
+def ofrecer_responsables(formulario, nombre, personas):
+    """Llena un campo de responsable segun cuantas personas haya.
+
+    Con una sola sale ya elegida: un desplegable de un elemento no es una
+    eleccion, es un paso de mas. Con dos o mas se deja en blanco, con el
+    buscador por nombre encendido, porque aqui no se sabe quien esta de turno.
+    Un valor que ya traiga el formulario (el plan que se corrige) manda.
+    """
+    campo = formulario.fields[nombre]
+    campo.queryset = personas
+    campo.label_from_instance = _nombre_de_usuario
+    candidatos = list(personas[:2])
+
+    if len(candidatos) == 1:
+        campo.empty_label = None
+        formulario.initial[nombre] = candidatos[0].pk
+        return
+
+    campo.empty_label = "Seleccione a la persona"
+    if candidatos:
+        campo.widget.attrs["data-buscador"] = "personas"
+    else:
+        campo.help_text = (
+            "Esta área todavía no tiene personal de mantenimiento registrado: "
+            "avise al administrador del sistema."
+        )
+
+
 def _nombre_de_usuario(usuario):
     """Como se lee un usuario en un desplegable.
 
@@ -2007,9 +2033,20 @@ class PlanMantenimientoForm(forms.ModelForm):
         # Solo pueden ser responsables quienes trabajan el mantenimiento. Un
         # desplegable con todos los usuarios del hospital convierte asignar
         # una visita en buscar una aguja, y permite asignarsela a alguien que
-        # ni siquiera puede abrir el calendario.
-        self.fields["responsable"].queryset = usuarios_de_mantenimiento()
-        self.fields["responsable"].label_from_instance = _nombre_de_usuario
+        # ni siquiera puede abrir el calendario. Y solo los del area del
+        # equipo: el calendario filtra por persona y por area, asi que la
+        # visita dada a alguien de otra no la veria nadie.
+        personas = usuarios_de_mantenimiento()
+        if self.dispositivo is not None and self.dispositivo.area_id:
+            del_area = Q(
+                pk__in=usuarios_en_areas([self.dispositivo.area.nombre_unidad])
+            )
+            if self.instance.pk:
+                # Quien ya lo lleva sigue saliendo aunque cambiara de area:
+                # corregir la fecha no debe cambiar de persona por su cuenta.
+                del_area |= Q(pk=self.instance.responsable_id)
+            personas = personas.filter(del_area)
+        ofrecer_responsables(self, "responsable", personas)
 
         if self.dispositivo is not None and not self.initial.get("frecuencia_meses"):
             propuesta = self.dispositivo.frecuencia_mantenimiento
@@ -2066,6 +2103,7 @@ class OrdenTrabajoForm(forms.ModelForm):
             "observaciones",
         ]
         widgets = {
+            "tipo": forms.Select(attrs={"class": "formularioCampo-select"}),
             "clase": forms.Select(attrs={"class": "formularioCampo-select"}),
             "origen": forms.Select(attrs={"class": "formularioCampo-select"}),
             "fecha": forms.DateInput(
@@ -2093,7 +2131,7 @@ class OrdenTrabajoForm(forms.ModelForm):
             ),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, usuario=None, **kwargs):
         super().__init__(*args, **kwargs)
 
         # Los tipos se dibujan completos: son unas decenas y es el campo con
@@ -2105,8 +2143,12 @@ class OrdenTrabajoForm(forms.ModelForm):
         # En la base puede ir vacio, pero solo para un ticket sin equipo.
         self.fields["tipo"].required = True
 
-        self.fields["operario"].queryset = usuarios_de_mantenimiento()
-        self.fields["operario"].label_from_instance = _nombre_de_usuario
+        # La hoja es del area de quien la abre, y su operario tambien.
+        operarios = usuarios_de_mantenimiento()
+        areas = areas_del_usuario(usuario) if usuario else ()
+        if areas:
+            operarios = operarios.filter(pk__in=usuarios_en_areas(areas))
+        ofrecer_responsables(self, "operario", operarios)
 
         # El de empleados sigue el patron del resto del modulo: el queryset
         # nace vacio y Select2 consulta por AJAX. La tabla de empleados es el
@@ -2812,7 +2854,12 @@ class ReasignarTicketForm(forms.Form):
         queryset=User.objects.none(),
         label="¿A quién se le pasa?",
         empty_label="Seleccione a la persona",
-        widget=forms.Select(attrs={"class": "formularioCampo-select"}),
+        widget=forms.Select(
+            attrs={
+                "class": "formularioCampo-select",
+                "data-buscador": "personas",
+            }
+        ),
         help_text="Puede ser de otra área: el área que atiende se va con la persona.",
     )
     motivo = forms.CharField(
@@ -2939,7 +2986,12 @@ class TicketDePapelForm(forms.Form):
         queryset=User.objects.none(),
         label="¿Quién lo va a atender?",
         empty_label="Seleccione a la persona",
-        widget=forms.Select(attrs={"class": "formularioCampo-select"}),
+        widget=forms.Select(
+            attrs={
+                "class": "formularioCampo-select",
+                "data-buscador": "personas",
+            }
+        ),
     )
     problema = forms.CharField(
         label="¿Qué le pasa al equipo?",
@@ -2972,6 +3024,33 @@ class TicketDePapelForm(forms.Form):
             .order_by("first_name", "username")
         )
         self.fields["asignado_a"].label_from_instance = _nombre_de_usuario
+
+    def personas_por_area(self):
+        """Quien atiende cada area y que area atiende cada equipo.
+
+        La pantalla lo usa para que, elegido el equipo, la lista de personas
+        quede en las de su area, y salga ya elegida si es una sola. La regla
+        se sigue exigiendo en `clean`: esto solo ahorra buscar.
+        """
+        ofrecidas = set(
+            self.fields["asignado_a"].queryset.values_list("pk", flat=True)
+        )
+        return {
+            "areas": {
+                str(unidad.pk): sorted(
+                    ofrecidas & usuarios_en_areas([unidad.nombre_unidad])
+                )
+                for unidad in Unidad.objects.filter(
+                    nombre_unidad__in=AREAS_DE_MANTENIMIENTO
+                )
+            },
+            "equipos": {
+                str(equipo): area
+                for equipo, area in self.fields["dispositivo"].queryset.values_list(
+                    "pk", "tipo__categoria__area_responsable_id"
+                )
+            },
+        }
 
     def clean_solicitado_por(self):
         return (self.cleaned_data.get("solicitado_por") or "").strip()

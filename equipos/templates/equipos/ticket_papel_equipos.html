@@ -103,4 +103,9 @@ donde nadie la busca.
         </div>
     </form>
 </div>
+{{ formulario.personas_por_area|json_script:"personas-por-area" }}
 {% endblock content %}
+
+{% block extra_js %}
+<script src="{% static 'core/scripts/equipos/atencionTecnica.js' %}"></script>
+{% endblock extra_js %}

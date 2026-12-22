@@ -113,7 +113,28 @@ def _entrada(visita, hueco):
 def _datos(visita, equipo):
     """Lo que la lista de pendientes necesita, haya o no hueco en la rejilla."""
     dispositivo = visita.plan.dispositivo
+
+    # A donde lleva el doble clic. La visita pendiente todavia no tiene orden:
+    # registrarla es lo que la abre.
+    if visita.orden_id:
+        url_abrir = reverse("orden_trabajo_equipos", args=[visita.orden_id])
+        texto_abrir = "Abrir la orden"
+    elif visita.esta_pendiente:
+        url_abrir = reverse("realizar_visita_equipos", args=[visita.pk])
+        texto_abrir = "Registrar y abrir la orden"
+    else:
+        url_abrir = None
+        texto_abrir = ""
+
     return {
+        "clase": "Preventivo",
+        "codigo": dispositivo.codigo,
+        "tipo": dispositivo.tipo.nombre,
+        "situacion": (
+            "Atrasada" if visita.esta_atrasada else visita.get_estado_display()
+        ),
+        "url_abrir": url_abrir,
+        "texto_abrir": texto_abrir,
         "visita": visita.pk,
         # Sin escapar: lo usa el JavaScript con textContent, que no
         # interpreta HTML. Escapado se veria &amp; en pantalla.
@@ -215,6 +236,12 @@ def _entrada_correctivo(orden, dia, hueco, numero):
         "icon": None,
         "iconColor": None,
         "data": {
+            "clase": "Correctivo",
+            "codigo": codigos or orden.numero_orden,
+            "tipo": orden.tipo_nombre,
+            "situacion": "En curso" if abierta else "Cerrada",
+            "url_abrir": reverse("orden_trabajo_equipos", args=[orden.pk]),
+            "texto_abrir": "Abrir la orden",
             "orden": orden.pk,
             "numero": orden.numero_orden,
             "equipo": equipo,

@@ -1,9 +1,14 @@
 /* Calendario de mantenimiento sobre TimeGrid.
  *
  * TimeGrid pinta; las visitas las pide esta pagina a calendario_entries cada
- * vez que cambia el mes. TimeGrid no avisa al hacer clic en una entrada, asi
- * que mover, omitir y registrar viven en la lista "Pendientes del mes" que se
- * arma con las mismas entradas debajo del calendario.
+ * vez que cambia el mes. Mover, omitir y registrar viven en la lista
+ * "Pendientes del mes" que se arma con las mismas entradas debajo del
+ * calendario.
+ *
+ * TimeGrid pinta como mucho tres renglones por dia y no avisa al hacer clic.
+ * Como la libreria no se toca, aqui se sustituye el contenido de cada celda
+ * por renglones propios: caben cuatro, un clic muestra la vista previa y dos
+ * abren la orden.
  */
 
 (function () {
@@ -320,6 +325,7 @@
         pagina.querySelectorAll('[data-periodo]').forEach(function (hueco) {
             hueco.textContent = diaElegido ? 'del ' + fechaLegible(dia) : 'del mes';
         });
+        pintarAgenda();
         pintarCorrectivos(ultimasEntradas);
         pintarLista(ultimasEntradas, ultimasSinLugar);
     }
@@ -423,6 +429,7 @@
             calendario.actualizar();
             ultimasEntradas = datos.entries;
             ultimasSinLugar = datos.sin_lugar;
+            pintarCeldas();
             pintarListas();
 
             avisar(
@@ -437,6 +444,291 @@
             avisar(error.message, true);
         }
     }
+
+    /* -----------------------------------------------------------------
+     * Celdas, agenda y vista previa
+     * ----------------------------------------------------------------- */
+    const RENGLONES = 4;
+    const ESPERA_DOBLE = 400;
+    const rejilla = pagina.querySelector('#calendario');
+    const agenda = pagina.querySelector('[data-agenda]');
+    const vista = pagina.querySelector('[data-vista]');
+    let ultimoClic = { id: null, momento: 0 };
+    let esperaVista = null;
+    let origenVista = null;
+    let alturaAlAbrir = 0;
+
+    function crear(etiqueta, clase, texto) {
+        const nodo = document.createElement(etiqueta);
+        nodo.className = clase;
+        if (texto) {
+            nodo.textContent = texto;
+        }
+        return nodo;
+    }
+
+    function delDia(dia) {
+        return ultimasEntradas.filter(function (entrada) {
+            return entrada.start.slice(0, 10) === dia;
+        });
+    }
+
+    function renglon(entrada) {
+        const datos = entrada.data;
+        const boton = crear('button', 'equipos-cal__item');
+
+        boton.type = 'button';
+        boton.dataset.entrada = entrada.id;
+        boton.style.backgroundColor = entrada.color;
+        boton.setAttribute(
+            'aria-label',
+            [datos.clase, datos.situacion, datos.codigo, datos.tipo].join(', ')
+        );
+
+        if (datos.orden || datos.dias_arrastrada > 0) {
+            boton.appendChild(crear(
+                'i',
+                'bi ' + (datos.orden ? 'bi-wrench' : 'bi-exclamation-triangle-fill')
+            ));
+        }
+        boton.appendChild(crear('strong', '', datos.codigo));
+        boton.appendChild(crear('span', '', datos.tipo));
+
+        return boton;
+    }
+
+    /* La fecha de una celda sale de su sitio en la rejilla: columna y semana. */
+    function diaDeLaCelda(celda) {
+        const semana = (parseInt(celda.style.gridRowStart, 10) - 2) / 6;
+        const columna = parseInt(celda.style.gridColumnStart, 10) - 1;
+        const dia = new Date(fechaActual.getFullYear(), fechaActual.getMonth(), 1);
+
+        dia.setDate(1 - ((dia.getDay() + 6) % 7) + semana * 7 + columna);
+        return iso(dia);
+    }
+
+    function pintarCeldas() {
+        rejilla.querySelectorAll('.tg-month-entry').forEach(function (celda) {
+            const dia = diaDeLaCelda(celda);
+            const trabajos = delDia(dia);
+            const hueco = celda.querySelector('.tg-month-entry-groups');
+
+            if (!hueco || !trabajos.length) {
+                return;
+            }
+
+            const visibles = trabajos.length > RENGLONES
+                ? trabajos.slice(0, RENGLONES - 1)
+                : trabajos;
+
+            hueco.replaceChildren.apply(hueco, visibles.map(renglon));
+
+            if (visibles.length < trabajos.length) {
+                const mas = crear(
+                    'button',
+                    'equipos-cal__mas',
+                    'Ver ' + (trabajos.length - visibles.length) + ' más'
+                );
+                mas.type = 'button';
+                mas.dataset.verDia = dia;
+                hueco.appendChild(mas);
+            }
+        });
+    }
+
+    function pintarAgenda() {
+        const dias = new Map();
+
+        ultimasEntradas.forEach(function (entrada) {
+            const dia = entrada.start.slice(0, 10);
+
+            if (enPeriodo(dia)) {
+                dias.set(dia, (dias.get(dia) || []).concat(entrada));
+            }
+        });
+
+        agenda.replaceChildren();
+        Array.from(dias.keys()).sort().forEach(function (dia) {
+            const bloque = crear('section', 'equipos-cal__dia');
+            const nombre = new Date(dia + 'T00:00:00').toLocaleDateString(
+                'es', { weekday: 'long', day: 'numeric', month: 'long' }
+            );
+
+            bloque.classList.toggle('equipos-cal__dia--hoy', dia === iso(new Date()));
+            bloque.appendChild(crear('h4', '', nombre));
+            dias.get(dia).forEach(function (entrada) {
+                bloque.appendChild(renglon(entrada));
+            });
+            agenda.appendChild(bloque);
+        });
+
+        if (!dias.size) {
+            agenda.appendChild(crear(
+                'p', 'equipos-mantenimiento__vacio', 'Sin trabajos en esas fechas.'
+            ));
+        }
+    }
+
+    function cerrarVista() {
+        clearTimeout(esperaVista);
+        vista.hidden = true;
+        origenVista = null;
+    }
+
+    function abrirVista(ancla, titulo, contenido) {
+        const cabecera = crear('header', 'equipos-cal__vista-titulo');
+        const cerrar = crear('button', 'equipos-cal__cerrar');
+
+        cabecera.appendChild(crear('h3', 'sin-margen', titulo));
+        cerrar.type = 'button';
+        cerrar.setAttribute('aria-label', 'Cerrar');
+        cerrar.appendChild(crear('i', 'bi bi-x-lg'));
+        cerrar.addEventListener('click', function () {
+            const origen = origenVista;
+            cerrarVista();
+            if (origen && origen.isConnected) {
+                origen.focus();
+            }
+        });
+        cabecera.appendChild(cerrar);
+        vista.replaceChildren(cabecera, contenido);
+        vista.hidden = false;
+
+        // Junto a lo que se toco, sin taparlo y sin salirse de la pantalla.
+        // En el telefono la hoja va abajo y de eso se encarga el CSS.
+        if (ancla && ancla !== vista) {
+            const caja = ancla.getBoundingClientRect();
+            const ancho = vista.offsetWidth;
+            const alto = vista.offsetHeight;
+            const cabe = caja.right + 8 + ancho <= window.innerWidth;
+
+            origenVista = ancla;
+            alturaAlAbrir = caja.top;
+            vista.style.left = Math.max(
+                8, cabe ? caja.right + 8 : caja.left - ancho - 8
+            ) + 'px';
+            vista.style.top = Math.max(
+                8, Math.min(caja.top, window.innerHeight - alto - 8)
+            ) + 'px';
+        }
+
+        // El segundo toque de un doble toque cae a veces donde acaba de
+        // aparecer la hoja: por un instante lo deja pasar a lo de abajo.
+        vista.style.pointerEvents = 'none';
+        setTimeout(function () { vista.style.pointerEvents = ''; }, ESPERA_DOBLE);
+    }
+
+    function verEntrada(entrada, ancla) {
+        const datos = entrada.data;
+        const cuerpo = crear('div', 'equipos-cal__vista-cuerpo');
+        const lista = crear('dl', 'equipos-cal__datos');
+        const acciones = crear('div', 'equipos-cal__vista-acciones');
+
+        function dato(nombre, valor) {
+            if (valor) {
+                const grupo = crear('div', '');
+                grupo.appendChild(crear('dt', '', nombre));
+                grupo.appendChild(crear('dd', '', valor));
+                lista.appendChild(grupo);
+            }
+        }
+
+        dato('Equipo', datos.equipo);
+        dato('Situación', datos.situacion);
+        dato('Programada para', datos.fecha_programada && fechaLegible(datos.fecha_programada));
+        dato(
+            'Atraso',
+            datos.dias_arrastrada > 0 &&
+                datos.dias_arrastrada + ' día' + (datos.dias_arrastrada === 1 ? '' : 's') +
+                ', debía hacerse el ' + fechaLegible(datos.fecha_original)
+        );
+        dato('Orden', datos.numero);
+        dato('Duración', datos.rango);
+        dato('Tickets', (datos.tickets || []).join(', '));
+        cuerpo.appendChild(lista);
+
+        if (datos.url_abrir) {
+            const abrir = crear('a', 'formularioBotones-boton', datos.texto_abrir);
+            abrir.href = datos.url_abrir;
+            acciones.appendChild(abrir);
+        } else {
+            cuerpo.appendChild(crear(
+                'p', 'equipos-mantenimiento__nota', 'No se hizo, así que no tiene orden de trabajo.'
+            ));
+        }
+        if (datos.url_equipo) {
+            const equipo = crear('a', 'equipos-mantenimiento__accion', 'Ver equipo');
+            equipo.href = datos.url_equipo;
+            acciones.appendChild(equipo);
+        }
+        cuerpo.appendChild(acciones);
+        abrirVista(ancla, datos.clase + ' · ' + datos.codigo, cuerpo);
+    }
+
+    function verDia(dia, ancla) {
+        const cuerpo = crear('div', 'equipos-cal__vista-cuerpo');
+
+        delDia(dia).forEach(function (entrada) {
+            cuerpo.appendChild(renglon(entrada));
+        });
+        abrirVista(ancla, 'Trabajos del ' + fechaLegible(dia), cuerpo);
+    }
+
+    pagina.addEventListener('click', function (evento) {
+        const mas = evento.target.closest('[data-ver-dia]');
+        const boton = evento.target.closest('[data-entrada]');
+
+        if (mas) {
+            verDia(mas.dataset.verDia, mas);
+            return;
+        }
+        if (!boton) {
+            if (!evento.target.closest('[data-vista]')) {
+                cerrarVista();
+            }
+            return;
+        }
+
+        const entrada = ultimasEntradas.find(function (una) {
+            return String(una.id) === boton.dataset.entrada;
+        });
+        // Se cuentan los clics aqui y no con dblclick: asi vale igual para el
+        // dedo, donde ese evento no llega en todos los telefonos.
+        const doble = ultimoClic.id === boton.dataset.entrada &&
+            evento.timeStamp - ultimoClic.momento <= ESPERA_DOBLE;
+
+        ultimoClic = { id: boton.dataset.entrada, momento: evento.timeStamp };
+        clearTimeout(esperaVista);
+
+        if (!entrada) {
+            return;
+        }
+        if (doble && entrada.data.url_abrir) {
+            window.location.assign(entrada.data.url_abrir);
+        } else if (vista.contains(boton)) {
+            // Dentro de la lista del dia se espera: cambiarla al primer clic
+            // quitaria el renglon antes del segundo.
+            esperaVista = setTimeout(function () {
+                verEntrada(entrada, vista);
+            }, ESPERA_DOBLE);
+        } else {
+            verEntrada(entrada, boton);
+        }
+    });
+
+    document.addEventListener('keydown', function (evento) {
+        if (evento.key === 'Escape' && !vista.hidden) {
+            cerrarVista();
+        }
+    });
+    window.addEventListener('scroll', function () {
+        // Va fija junto a su celda: si la celda se mueve de verdad, ya no
+        // apunta a nada. Un resto de desplazamiento no la cierra.
+        if (!vista.hidden && window.innerWidth > 820 && origenVista &&
+            Math.abs(origenVista.getBoundingClientRect().top - alturaAlAbrir) > 60) {
+            cerrarVista();
+        }
+    }, { passive: true, capture: true });
 
     calendario = TimeGrid.create('#calendario', {
         view: 'month',
@@ -480,6 +772,12 @@
     [filtroAnio, filtroMes, filtroDia].forEach(function (filtro) {
         filtro.addEventListener('change', irALaFecha);
     });
+
+    // La libreria vuelve a dibujar el mes entero cada vez que se navega.
+    new MutationObserver(function () {
+        cerrarVista();
+        pintarCeldas();
+    }).observe(rejilla, { childList: true });
 
     reflejarFecha();
     cargar();

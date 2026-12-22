@@ -48,6 +48,48 @@
         });
     }
 
+    // Solicitud en papel: elegido el equipo, quedan solo las personas del area
+    // que lo atiende, y si es una sale ya elegida. Sin equipo, todas.
+    function acotarPorEquipo() {
+        var mapa = document.getElementById('personas-por-area');
+        var equipo = document.getElementById('id_dispositivo');
+        var persona = document.getElementById('id_asignado_a');
+
+        if (!mapa || !equipo || !persona) {
+            return;
+        }
+
+        mapa = JSON.parse(mapa.textContent);
+        var todas = Array.prototype.slice.call(persona.options);
+
+        function acotar() {
+            var del_area = mapa.areas[mapa.equipos[equipo.value]];
+            var elegida = persona.value;
+            var quedan = todas.filter(function (opcion) {
+                return !opcion.value || !del_area ||
+                    del_area.indexOf(Number(opcion.value)) !== -1;
+            });
+
+            persona.replaceChildren.apply(persona, quedan);
+            persona.value = quedan.some(function (opcion) {
+                return opcion.value === elegida;
+            }) ? elegida : '';
+            if (del_area && del_area.length === 1) {
+                persona.value = String(del_area[0]);
+            }
+            if (window.jQuery) {
+                window.jQuery(persona).trigger('change.select2');
+            }
+        }
+
+        equipo.addEventListener('change', acotar);
+        if (equipo.value) {
+            acotar();
+        }
+    }
+
+    acotarPorEquipo();
+
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', encender);
     } else {

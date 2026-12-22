@@ -4,6 +4,7 @@ ORIGEN DEL FLUJO
 ----------------
     python manage.py sembrar_equipos_prueba
     python manage.py sembrar_equipos_prueba --borrar
+    python manage.py sembrar_equipos_prueba --programar "SOPORTE TECNOLOGICO"
 
 POR QUE EXISTE
 --------------
@@ -28,6 +29,11 @@ por ninguna: la pantalla parece rota cuando lo que falta es el dato.
 Hay equipo clinico de verdad -monitores, bombas de infusion, autoclave,
 incubadora, desfibriladores- porque sin el la cola de biomedico se parece a
 una lista de escritorios y no a su trabajo.
+
+Con `--programar AREA` no siembra nada de lo anterior: solo programa el
+preventivo de cinco equipos ya sembrados de esa area, cuatro el mismo dia y
+con la misma persona y uno aparte. Es el caso que hay que poder ver en el
+calendario: un dia lleno, y otro responsable al que cambiar.
 
 TODO LO QUE CREA QUEDA MARCADO
 ------------------------------
@@ -73,12 +79,16 @@ from equipos.models import (
     EstadoDispositivo,
     ModalidadProcedencia,
     MovimientoTicket,
+    PlanMantenimiento,
     Procedencia,
     TipoProcedencia,
     TecnologiaEquipo,
     TicketMantenimiento,
     TipoDispositivo,
 )
+from equipos.forms import usuarios_de_mantenimiento
+from equipos.services.area_service import AREAS_DE_MANTENIMIENTO, usuarios_en_areas
+from equipos.services.calendario_service import crear_plan
 from equipos.services.ticket_service import crear_ticket
 from expediente.models import ExpedienteUbicacion
 from rrhh.models import Empleado, PersonalNoClinico
@@ -94,6 +104,9 @@ CLAVE_POR_DEFECTO = "prueba1234"
 # busca por su nombre corto porque asi la comprueba el propio permiso.
 ROL_DE_MANTENIMIENTO = "digitador"
 UNIDAD_DEL_ROL = "EQ"
+
+PLANES_DE_PRUEBA = 5
+PLANES_EL_MISMO_DIA = 4
 
 HOSTS_LOCALES = {"", "localhost", "127.0.0.1", "::1"}
 
@@ -310,6 +323,16 @@ class Command(BaseCommand):
             help="Quita todo lo sembrado en lugar de crearlo.",
         )
         parser.add_argument(
+            "--programar",
+            metavar="AREA",
+            choices=AREAS_DE_MANTENIMIENTO,
+            help="Solo programa cinco equipos de prueba de esa area.",
+        )
+        parser.add_argument(
+            "--responsable",
+            help="Usuario que lleva los cuatro del mismo dia (con --programar).",
+        )
+        parser.add_argument(
             "--clave",
             default=CLAVE_POR_DEFECTO,
             help="Clave de los usuarios de prueba.",
@@ -325,6 +348,10 @@ class Command(BaseCommand):
 
         if opciones["borrar"]:
             self._borrar()
+            return
+
+        if opciones["programar"]:
+            self._programar(opciones["programar"], opciones["responsable"])
             return
 
         with transaction.atomic():
@@ -803,6 +830,59 @@ class Command(BaseCommand):
             )
             return
 
+    def _programar(self, area, usuario):
+        """Cinco planes sobre equipos sembrados; los que ya haya cuentan."""
+        personas = list(
+            usuarios_de_mantenimiento().filter(pk__in=usuarios_en_areas([area]))
+        )
+        if usuario:
+            personas.sort(key=lambda persona: persona.username != usuario)
+        if not personas or (usuario and personas[0].username != usuario):
+            raise CommandError(
+                f"No hay a quien asignarle los planes en {area}: revise el "
+                "personal del area o el usuario pedido."
+            )
+
+        equipos = Dispositivo.objects.filter(
+            observaciones__startswith=MARCA_OBSERVACION,
+            area__nombre_unidad=area,
+            baja__isnull=True,
+        ).order_by("pk")
+        hechos = PlanMantenimiento.objects.filter(
+            dispositivo__in=equipos, observaciones=MARCA_OBSERVACION
+        ).count()
+        libres = equipos.filter(plan_mantenimiento__isnull=True)[
+            : max(0, PLANES_DE_PRUEBA - hechos)
+        ]
+
+        dia = self._dia_habil(timezone.localdate() + timedelta(days=1))
+        otro_dia = self._dia_habil(dia + timedelta(days=6))
+
+        with transaction.atomic():
+            for numero, equipo in enumerate(libres, start=hechos):
+                junto = numero < PLANES_EL_MISMO_DIA
+                plan = crear_plan(
+                    dispositivo=equipo,
+                    responsable=personas[0] if junto else personas[-1],
+                    frecuencia_meses=equipo.frecuencia_mantenimiento or 6,
+                    fecha_inicio=dia if junto else otro_dia,
+                    trabaja_fines_de_semana=False,
+                    creado_por=self._autor(),
+                    observaciones=MARCA_OBSERVACION,
+                )
+                self.stdout.write(
+                    f"{equipo.codigo}: {plan.fecha_inicio:%d/%m/%Y}, "
+                    f"{plan.responsable.username}"
+                )
+
+        self.stdout.write(self.style.SUCCESS("Programacion de prueba lista."))
+
+    @staticmethod
+    def _dia_habil(fecha):
+        while fecha.weekday() > 4:
+            fecha += timedelta(days=1)
+        return fecha
+
     # -- vuelta atras --------------------------------------------------------
 
     def _borrar(self):
@@ -821,6 +901,8 @@ class Command(BaseCommand):
             cuantos_tickets = tickets.count()
             tickets.delete()
 
+            # Los planes sujetan al equipo. Con ellos se van sus visitas.
+            PlanMantenimiento.objects.filter(dispositivo__in=equipos).delete()
             AsignacionDispositivo.objects.filter(dispositivo__in=equipos).delete()
             cuantos_equipos = equipos.count()
             equipos.delete()

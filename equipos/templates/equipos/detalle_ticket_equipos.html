@@ -1,4 +1,5 @@
 {% extends 'core/base.html' %}
+{% load static %}
 
 {% comment %}
 El encargo visto por quien lo atiende. Aceptar abre la orden de trabajo o la
@@ -236,3 +237,7 @@ aceptar.
     </section>
 </div>
 {% endblock content %}
+
+{% block extra_js %}
+<script src="{% static 'core/scripts/equipos/atencionTecnica.js' %}"></script>
+{% endblock extra_js %}

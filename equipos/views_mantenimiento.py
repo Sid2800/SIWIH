@@ -71,7 +71,7 @@ from .services.calendario_service import (
     registrar_realizacion,
     visitas_atrasadas,
 )
-from .services.ticket_service import sincronizar_con_la_orden
+from .services.ticket_service import cola_de, sincronizar_con_la_orden
 from .view_helpers import (
     contexto_de_pagina,
     registrar_errores_vista,
@@ -808,7 +808,7 @@ def crear_orden(request):
     no usa el sistema.
     """
     if request.method == "POST":
-        formulario = OrdenTrabajoForm(request.POST)
+        formulario = OrdenTrabajoForm(request.POST, usuario=request.user)
 
         if formulario.is_valid():
             orden = formulario.save(commit=False)
@@ -822,7 +822,13 @@ def crear_orden(request):
             return redirect("orden_trabajo_equipos", orden_id=orden.pk)
     else:
         inicial = {"operario": request.user.pk}
-        formulario = OrdenTrabajoForm(initial=inicial)
+        formulario = OrdenTrabajoForm(initial=inicial, usuario=request.user)
+
+    # Lo que viene de un ticket no se vuelve a escribir: aceptarlo abre la
+    # orden con el equipo, el area y lo que se reporto. Se ofrecen aqui porque
+    # es donde alguien esta a punto de teclearlo otra vez.
+    cola = cola_de(request.user)
+    tickets = [t for bloque in cola.values() for t in bloque[:10]][:10]
 
     return render(
         request,
@@ -830,6 +836,7 @@ def crear_orden(request):
         {
             "titulo": "Nueva orden de trabajo",
             "form": formulario,
+            "tickets": tickets,
         },
     )
 

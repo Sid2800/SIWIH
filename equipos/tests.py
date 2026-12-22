@@ -8182,3 +8182,268 @@ class OrdenDesdeTicketTests(TestCase):
         self.assertContains(respuesta, "data-resultados")
         self.assertContains(respuesta, "Limpiar filtros")
         self.assertNotContains(respuesta, "Aplicar filtros")
+
+
+class ResponsableDelAreaTests(TestCase):
+    """A quien se ofrece como responsable, y cuando sale ya elegido."""
+
+    def setUp(self):
+        from equipos import forms
+
+        self.forms = forms
+        self.root = User.objects.create_superuser("zz_resp_root", password="x")
+        self.eq = Unidad.objects.filter(
+            nombre_corto_unidad="EQ"
+        ).first() or Unidad.objects.create(
+            nombre_unidad="EQUIPOS",
+            nombre_corto_unidad="EQ",
+            creado_por=self.root,
+            modificado_por=self.root,
+        )
+        self.ana = self._tecnico("zz_resp_ana", "BIOMEDICO")
+        self.ajeno = self._tecnico("zz_resp_ajeno", "MANTENIMIENTO")
+        self.equipo = _dispositivo_de_prueba(self.root)
+
+    def _tecnico(self, nombre, area):
+        from usuario.models import PerfilUnidad
+
+        persona = User.objects.create_user(nombre, password="x")
+        PerfilUnidad.objects.create(
+            usuario=persona, servicio_unidad=self.eq, rol="digitador"
+        )
+        _dar_area(persona, area)
+        return persona
+
+    def _campo_del_plan(self, **extra):
+        return self.forms.PlanMantenimientoForm(
+            dispositivo=self.equipo, **extra
+        )
+
+    def test_con_una_sola_persona_en_el_area_sale_elegida(self):
+        formulario = self._campo_del_plan()
+
+        self.assertEqual(
+            list(formulario.fields["responsable"].queryset), [self.ana]
+        )
+        self.assertInHTML(
+            f'<option value="{self.ana.pk}" selected>zz_resp_ana</option>',
+            str(formulario["responsable"]),
+        )
+
+    def test_con_dos_personas_se_busca_y_no_se_elige_por_nadie(self):
+        self._tecnico("zz_resp_beto", "BIOMEDICO")
+
+        formulario = self._campo_del_plan()
+        campo = formulario.fields["responsable"]
+
+        self.assertEqual(campo.queryset.count(), 2)
+        self.assertEqual(campo.widget.attrs["data-buscador"], "personas")
+        self.assertNotIn("selected>zz_resp", str(formulario["responsable"]))
+
+    def test_el_responsable_de_un_plan_viejo_no_se_pierde(self):
+        plan = _plan_en(
+            self.equipo,
+            responsable=self.ajeno,
+            frecuencia_meses=6,
+            fecha_inicio=timezone.localdate(),
+            trabaja_fines_de_semana=True,
+            creado_por=self.root,
+        )
+
+        formulario = self._campo_del_plan(instance=plan)
+
+        self.assertIn(self.ajeno, formulario.fields["responsable"].queryset)
+        self.assertIn(
+            f'value="{self.ajeno.pk}" selected', str(formulario["responsable"])
+        )
+
+    def test_el_area_sin_personal_lo_dice(self):
+        self.ana.is_active = False
+        self.ana.save()
+
+        self.client.force_login(self.ajeno)
+        formulario = self._campo_del_plan()
+
+        self.assertIn(
+            "no tiene personal", formulario.fields["responsable"].help_text
+        )
+
+    def test_la_orden_solo_ofrece_a_los_del_area_de_quien_la_abre(self):
+        self.client.force_login(self.ana)
+        respuesta = self.client.get(reverse("crear_orden_equipos"))
+        campo = respuesta.context["form"].fields["operario"]
+
+        self.assertEqual(list(campo.queryset), [self.ana])
+
+    def test_el_alta_de_equipo_elige_a_la_unica_persona(self):
+        self.client.force_login(self.ana)
+        respuesta = self.client.get(reverse("registrar_dispositivo_equipos"))
+
+        self.assertContains(
+            respuesta, f'<option value="{self.ana.pk}" selected>zz_resp_ana'
+        )
+
+    def test_la_solicitud_en_papel_sabe_quien_atiende_cada_area(self):
+        CategoriaEquipo.objects.filter(pk=self.equipo.tipo.categoria_id).update(
+            area_responsable=self.equipo.area
+        )
+        self.equipo = Dispositivo.objects.get(pk=self.equipo.pk)
+        self.client.force_login(self.ana)
+        respuesta = self.client.get(reverse("ticket_papel_equipos"))
+        mapa = respuesta.context["formulario"].personas_por_area()
+
+        self.assertEqual(
+            mapa["areas"][str(self.equipo.tipo.categoria.area_responsable_id)],
+            [self.ana.pk],
+        )
+        self.assertEqual(
+            mapa["equipos"][str(self.equipo.pk)],
+            self.equipo.tipo.categoria.area_responsable_id,
+        )
+
+    def test_solicitar_asistencia_carga_el_buscador_de_personas(self):
+        """Iba en un bloque que la plantilla base no tiene, y no se cargaba."""
+        self.client.force_login(self.ana)
+        respuesta = self.client.get(reverse("pedir_ayuda_equipos"))
+
+        self.assertContains(respuesta, "scripts/equipos/atencionTecnica.js")
+
+    def test_la_orden_nueva_ofrece_los_tickets_de_su_area(self):
+        """Lo que ya viene en el ticket no se vuelve a escribir a mano."""
+        from equipos.services.ticket_service import crear_ticket_de_papel
+
+        propio = crear_ticket_de_papel(
+            self.ana,
+            "Quien pide",
+            timezone.localdate(),
+            self.ana,
+            equipo_descrito="Monitor",
+            problema="No enciende",
+        )
+        de_otros = crear_ticket_de_papel(
+            self.ajeno,
+            "Quien pide",
+            timezone.localdate(),
+            self.ajeno,
+            equipo_descrito="Puerta",
+            problema="No cierra",
+        )
+
+        self.client.force_login(self.ana)
+        respuesta = self.client.get(reverse("crear_orden_equipos"))
+
+        self.assertContains(
+            respuesta, reverse("detalle_ticket_equipos", args=[propio.pk])
+        )
+        self.assertNotContains(respuesta, de_otros.numero_ticket)
+
+
+class AbrirDesdeElCalendarioTests(TestCase):
+    """A donde lleva el doble clic de cada cosa del calendario."""
+
+    def setUp(self):
+        self.usuario = User.objects.create_superuser("zz_abrir", password="x")
+        _dar_area(self.usuario)
+        self.equipo = _dispositivo_de_prueba(self.usuario)
+        self.hoy = timezone.localdate()
+        self.plan = _plan_en(
+            self.equipo,
+            responsable=self.usuario,
+            frecuencia_meses=6,
+            fecha_inicio=self.hoy,
+            trabaja_fines_de_semana=True,
+            creado_por=self.usuario,
+        )
+        self.visita = self.plan.visitas.order_by("fecha_programada").first()
+        self.client.force_login(self.usuario)
+
+    def _datos(self):
+        entradas = self.client.get(
+            reverse("calendario_entries_equipos"),
+            {"desde": self.hoy.isoformat(), "hasta": self.hoy.isoformat()},
+        ).json()["entries"]
+        return entradas[0]["data"]
+
+    def test_la_pendiente_lleva_a_registrarla_que_es_lo_que_abre_su_orden(self):
+        datos = self._datos()
+
+        self.assertEqual(
+            datos["url_abrir"],
+            reverse("realizar_visita_equipos", args=[self.visita.pk]),
+        )
+        self.assertEqual(datos["clase"], "Preventivo")
+
+    def test_la_realizada_lleva_a_su_orden(self):
+        self.client.post(
+            reverse("realizar_visita_equipos", args=[self.visita.pk]),
+            {"fecha_realizada": self.hoy.isoformat(), "observaciones": ""},
+        )
+        self.visita.refresh_from_db()
+
+        datos = self._datos()
+
+        self.assertEqual(
+            datos["url_abrir"],
+            reverse("orden_trabajo_equipos", args=[self.visita.orden_id]),
+        )
+        self.assertEqual(datos["texto_abrir"], "Abrir la orden")
+
+    def test_la_omitida_no_tiene_orden_que_abrir(self):
+        VisitaPreventiva.objects.filter(pk=self.visita.pk).update(
+            estado=EstadoVisitaPreventiva.OMITIDA
+        )
+
+        self.assertIsNone(self._datos()["url_abrir"])
+
+
+class ProgramarEquiposDePruebaTests(TestCase):
+    """La siembra de planes: cinco equipos, sin repetirse al volver a correr."""
+
+    def setUp(self):
+        from equipos.management.commands.sembrar_equipos_prueba import (
+            MARCA_OBSERVACION,
+        )
+
+        ResponsableDelAreaTests.setUp(self)
+        self.beto = ResponsableDelAreaTests._tecnico(
+            self, "zz_resp_beto", "BIOMEDICO"
+        )
+        for numero in range(7):
+            copia = Dispositivo.objects.get(pk=self.equipo.pk)
+            copia.pk = None
+            copia.codigo = None
+            copia._state.adding = True
+            copia.observaciones = MARCA_OBSERVACION
+            copia.save()
+
+    def _tecnico(self, *args):
+        return ResponsableDelAreaTests._tecnico(self, *args)
+
+    def _correr(self, *extra):
+        from django.core.management import call_command
+
+        call_command(
+            "sembrar_equipos_prueba",
+            "--programar",
+            "BIOMEDICO",
+            "--responsable",
+            "zz_resp_ana",
+            *extra,
+            stdout=io.StringIO(),
+        )
+
+    def test_programa_cinco_con_cuatro_en_el_mismo_dia(self):
+        self._correr()
+        self._correr()
+
+        planes = PlanMantenimiento.objects.all()
+        self.assertEqual(planes.count(), 5)
+        self.assertEqual(planes.filter(responsable=self.ana).count(), 4)
+        self.assertEqual(
+            planes.filter(responsable=self.ana)
+            .values("fecha_inicio")
+            .distinct()
+            .count(),
+            1,
+        )
+        self.assertFalse(planes.filter(dispositivo=self.equipo).exists())

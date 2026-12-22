@@ -42,23 +42,26 @@
         desde la que estaba programada.
     </p>
 
-    <form class="equipos-orden__agregar equipos-plan__form" method="post">
+    <form class="equipos-formulario" method="post">
         {% csrf_token %}
 
-        {% for campo in form %}
-            <div class="equipos-orden__campo">
-                <label for="{{ campo.id_for_label }}">{{ campo.label }}</label>
-                {{ campo }}
-                {% if campo.errors %}
-                    <p class="equipos-orden__error">{{ campo.errors }}</p>
-                {% endif %}
-            </div>
-        {% endfor %}
+        <h3 class="equipos-formulario__titulo">
+            <i class="bi bi-card-checklist"></i>
+            Qué se hizo
+        </h3>
 
-        <button type="submit" class="formularioBotones-boton">
-            <i class="bi bi-check-lg"></i>
-            Registrar y escribir lo hecho
-        </button>
+        <div class="equipos-formulario__campos">
+            {% for campo in form %}
+                {% include "equipos/partials/_campo_equipos.html" %}
+            {% endfor %}
+        </div>
+
+        <div class="equipos-formulario__acciones">
+            <button type="submit" class="formularioBotones-boton">
+                <i class="bi bi-check-lg"></i>
+                Registrar y escribir lo hecho
+            </button>
+        </div>
     </form>
 </div>
 {% endblock content %}

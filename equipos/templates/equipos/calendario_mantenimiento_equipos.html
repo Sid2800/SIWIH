@@ -113,7 +113,18 @@
     {% endif %}
 
     {# La libreria TimeGrid pinta el mes; las visitas las trae el script. #}
+    <p class="equipos-mantenimiento__nota">
+        Un clic o toque muestra la información; doble clic o doble toque abre la
+        orden de trabajo.
+    </p>
     <div id="calendario" class="equipos-calendario-timegrid"></div>
+
+    {% comment %} En pantalla angosta siete columnas no se leen: alli el mes va
+       como lista de dias. Solo se ve una de las dos cosas. {% endcomment %}
+    <div class="equipos-cal__agenda" data-agenda></div>
+
+    <div class="equipos-cal__vista" data-vista role="dialog"
+         aria-label="Información del mantenimiento" tabindex="-1" hidden></div>
 
     <section class="equipos-mantenimiento__bloque">
         <header class="equipos-mantenimiento__bloque-titulo">

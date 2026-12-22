@@ -26,21 +26,30 @@
         </div>
     </div>
 
-    <p class="equipos-mantenimiento__nota">
-        {{ dispositivo.codigo }} — {{ dispositivo.tipo.nombre }}
-        {% if dispositivo.marca %}{{ dispositivo.marca.nombre }}{% endif %}
-        {% if dispositivo.modelo %}{{ dispositivo.modelo.nombre }}{% endif %}
-    </p>
-
-    {% if frecuencia_del_tipo %}
-        <p class="equipos-mantenimiento__nota">
-            Su tipo se revisa cada {{ frecuencia_del_tipo }} meses.
-            {% if dispositivo.frecuencia_es_excepcion %}
-                Este equipo es una excepción: cada
-                {{ dispositivo.frecuencia_mantenimiento_meses }} meses.
+    <section class="equipos-mantenimiento__bloque">
+        <dl class="equipos-orden__datos">
+            <div><dt>Código</dt><dd>{{ dispositivo.codigo }}</dd></div>
+            <div><dt>Tipo de equipo</dt><dd>{{ dispositivo.tipo.nombre }}</dd></div>
+            <div>
+                <dt>Marca y modelo</dt>
+                <dd>{{ dispositivo.marca.nombre|default:"Sin marca" }} {{ dispositivo.modelo.nombre|default:"" }}</dd>
+            </div>
+            <div><dt>Área que atiende</dt><dd>{{ dispositivo.area.nombre_unidad|default:"Sin área" }}</dd></div>
+            {% if frecuencia_del_tipo %}
+                <div>
+                    <dt>Se revisa</dt>
+                    <dd>
+                        Cada {{ dispositivo.frecuencia_mantenimiento|default:frecuencia_del_tipo }} meses
+                        {% if dispositivo.frecuencia_es_excepcion %}
+                            <small>Excepción: su tipo va cada {{ frecuencia_del_tipo }} meses</small>
+                        {% endif %}
+                    </dd>
+                </div>
             {% endif %}
-        </p>
-    {% else %}
+        </dl>
+    </section>
+
+    {% if not frecuencia_del_tipo %}
         <p class="equipos-mantenimiento__nota equipos-mantenimiento__nota--aviso">
             Su tipo no tiene frecuencia declarada. Elíjala aquí y quedará en
             este plan; conviene además declararla en el catálogo del tipo para
@@ -48,30 +57,30 @@
         </p>
     {% endif %}
 
-    <form class="equipos-orden__agregar equipos-plan__form" method="post">
+    <form class="equipos-formulario" method="post">
         {% csrf_token %}
+
+        <h3 class="equipos-formulario__titulo">
+            <i class="bi bi-sliders"></i>
+            Datos del plan
+        </h3>
 
         {% if form.non_field_errors %}
             <p class="equipos-orden__error">{{ form.non_field_errors }}</p>
         {% endif %}
 
-        {% for campo in form %}
-            <div class="equipos-orden__campo">
-                <label for="{{ campo.id_for_label }}">{{ campo.label }}</label>
-                {{ campo }}
-                {% if campo.help_text %}
-                    <small class="equipos-mantenimiento__nota">{{ campo.help_text }}</small>
-                {% endif %}
-                {% if campo.errors %}
-                    <p class="equipos-orden__error">{{ campo.errors }}</p>
-                {% endif %}
-            </div>
-        {% endfor %}
+        <div class="equipos-formulario__campos">
+            {% for campo in form %}
+                {% include "equipos/partials/_campo_equipos.html" %}
+            {% endfor %}
+        </div>
 
-        <button type="submit" class="formularioBotones-boton">
-            <i class="bi bi-check-lg"></i>
-            {% if plan %}Guardar cambios{% else %}Programar{% endif %}
-        </button>
+        <div class="equipos-formulario__acciones">
+            <button type="submit" class="formularioBotones-boton">
+                <i class="bi bi-check-lg"></i>
+                {% if plan %}Guardar cambios{% else %}Programar{% endif %}
+            </button>
+        </div>
     </form>
 
     {% if plan %}
@@ -140,3 +149,7 @@
     {% endif %}
 </div>
 {% endblock content %}
+
+{% block extra_js %}
+<script src="{% static 'core/scripts/equipos/atencionTecnica.js' %}"></script>
+{% endblock extra_js %}

@@ -35,36 +35,77 @@
         pidió. Quien recibe el papel es quien levanta la orden.
     </p>
 
-    <form class="equipos-orden__agregar equipos-plan__form" method="post"
+    {% if tickets %}
+        <section class="equipos-mantenimiento__bloque">
+            <header class="equipos-mantenimiento__bloque-titulo">
+                <h3 class="sin-margen">
+                    <i class="bi bi-ticket-detailed"></i>
+                    ¿Es por un ticket pendiente?
+                </h3>
+            </header>
+            <p class="equipos-mantenimiento__nota">
+                Ábralo desde aquí y acéptelo: la orden sale con el equipo, el
+                área, quién lo pidió y el problema ya puestos.
+            </p>
+            <table class="equipos-listado__tabla equipos-mantenimiento__tabla">
+                <thead>
+                    <tr>
+                        <th>Ticket</th>
+                        <th>Equipo</th>
+                        <th>Problema</th>
+                        <th><span class="equipos-solo-lector">Acción</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for ticket in tickets %}
+                        <tr>
+                            <td data-titulo="Ticket">{{ ticket.numero_ticket }}</td>
+                            <td data-titulo="Equipo">
+                                {% if ticket.dispositivo %}{{ ticket.dispositivo.tipo.nombre }} {{ ticket.dispositivo.codigo }}{% else %}{{ ticket.equipo_descrito|default:"Trabajo sin equipo" }}{% endif %}
+                            </td>
+                            <td data-titulo="Problema">{{ ticket.problema|truncatechars:80 }}</td>
+                            <td>
+                                <a class="equipos-mantenimiento__accion"
+                                   href="{% url 'detalle_ticket_equipos' ticket.pk %}">Abrir ticket</a>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </section>
+    {% endif %}
+
+    <form class="equipos-formulario" method="post"
           data-form-orden
           data-url-empleados="{% url 'buscar_empleados_equipos' %}">
         {% csrf_token %}
+
+        <h3 class="equipos-formulario__titulo">
+            <i class="bi bi-card-text"></i>
+            Datos de la orden
+        </h3>
 
         {% if form.non_field_errors %}
             <p class="equipos-orden__error">{{ form.non_field_errors }}</p>
         {% endif %}
 
-        {% for campo in form %}
-            <div class="equipos-orden__campo">
-                <label for="{{ campo.id_for_label }}">{{ campo.label }}</label>
-                {{ campo }}
-                {% if campo.help_text %}
-                    <small class="equipos-mantenimiento__nota">{{ campo.help_text }}</small>
-                {% endif %}
-                {% if campo.errors %}
-                    <p class="equipos-orden__error">{{ campo.errors }}</p>
-                {% endif %}
-            </div>
-        {% endfor %}
+        <div class="equipos-formulario__campos">
+            {% for campo in form %}
+                {% include "equipos/partials/_campo_equipos.html" %}
+            {% endfor %}
+        </div>
 
-        <button type="submit" class="formularioBotones-boton">
-            <i class="bi bi-plus-lg"></i>
-            Abrir orden
-        </button>
+        <div class="equipos-formulario__acciones">
+            <button type="submit" class="formularioBotones-boton">
+                <i class="bi bi-plus-lg"></i>
+                Abrir orden
+            </button>
+        </div>
     </form>
 </div>
 {% endblock content %}
 
 {% block extra_js %}
+<script src="{% static 'core/scripts/equipos/atencionTecnica.js' %}"></script>
 <script src="{% static 'core/scripts/equipos/ordenCabecera.js' %}"></script>
 {% endblock extra_js %}

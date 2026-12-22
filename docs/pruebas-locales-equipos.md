@@ -20,6 +20,14 @@ cuando algo no aparece en pantalla.
 venv\Scripts\python.exe manage.py sembrar_equipos_prueba
 ```
 
+Para ver el calendario con trabajo, este otro programa el preventivo de cinco
+equipos de prueba de un área: cuatro el mismo día y uno aparte. Volver a
+correrlo no los duplica.
+
+```powershell
+venv\Scripts\python.exe manage.py sembrar_equipos_prueba --programar "SOPORTE TECNOLOGICO"
+```
+
 Deja:
 
 | Qué | Cuánto |
