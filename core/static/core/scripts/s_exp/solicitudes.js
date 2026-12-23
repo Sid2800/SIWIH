@@ -94,7 +94,7 @@ function initTabla() {
             {
                 data: null,
                 render: function (data) {
-                    return `<div><strong>${data.usuario_nombre}</strong><br><small class="sexp-opacity-6">${data.usuario}</small></div>`;
+                    return `<div><strong>${sexpEsc(data.usuario_nombre)}</strong><br><small class="sexp-opacity-6">${sexpEsc(data.usuario)}</small></div>`;
                 }
             },
             { data: 'fecha_creacion' },
@@ -106,7 +106,7 @@ function initTabla() {
                         const num = typeof e === 'object' ? e.numero : e;
                         const noAprobado = e.aprobado === false;
                         const esFuera = e.fuera_de_tiempo;
-                        const sanitize = (t) => (t || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+                        const sanitize = sexpEsc;
                         let cls = 'sexp-exp-tag';
                         let title = '';
                         let estadoTag = 'normal';
@@ -152,16 +152,16 @@ function initTabla() {
             {
                 data: 'motivo',
                 render: function (data) {
-                    return data.length > 40 ? data.substring(0, 40) + '...' : data;
+                    return sexpEsc(data.length > 40 ? data.substring(0, 40) + '...' : data);
                 }
             },
-            { data: 'area_destino' },
+            { data: 'area_destino', render: sexpEsc },
             {
                 data: 'estado_flujo',
                 render: function (data, type, row) {
                     const nombre = row.estado_flujo_nombre || data;
                     const cls = 'sexp-estado-badge sexp-estado-badge--' + data.toLowerCase().replace('sol_', '');
-                    return `<span class="${cls}">${nombre}</span>`;
+                    return `<span class="${cls}">${sexpEsc(nombre)}</span>`;
                 }
             },
             {
@@ -353,9 +353,9 @@ function _mostrarModalAprobacion(id, expedientes, meta) {
     meta = meta || {};
     // Nombre + identidad + número de expediente — sin checkboxes
     const expHtml = expedientes.map(function (exp) {
-        const nombre = exp.paciente_nombre || '—';
+        const nombre = sexpEsc(exp.paciente_nombre) || '—';
         const ident = exp.paciente_identidad
-            ? `<span class="sexp-modal-aprob-id">${exp.paciente_identidad}</span>`
+            ? `<span class="sexp-modal-aprob-id">${sexpEsc(exp.paciente_identidad)}</span>`
             : '';
         const numExp = exp.numero
             ? `<span class="sexp-modal-aprob-num"><i class="bi bi-folder2"></i> #${exp.numero}</span>`
@@ -750,12 +750,12 @@ function _mostrarModalRevision(id, expedientes) {
         return;
     }
     const filasHtml = expedientes.map(function (exp) {
-        const identidad = exp.paciente_identidad || exp.identidad || '';
-        const nombre = exp.paciente_nombre || exp.nombre || '';
+        const identidad = sexpEsc(exp.paciente_identidad || exp.identidad);
+        const nombre = sexpEsc(exp.paciente_nombre || exp.nombre);
         // Pre-carga: si la revisión ya se guardó antes con "préstamo pendiente",
         // el check viene marcado y el comentario trae su texto.
         const pend = !!exp.prestamo_pendiente;
-        const comentPrev = (exp.comentario_pendiente || '').replace(/"/g, '&quot;');
+        const comentPrev = sexpEsc(exp.comentario_pendiente);
         return `
         <div class="sexp-revision-card${pend ? ' sexp-revision-card--pendiente' : ''}" id="rev-row-${exp.detalle_id}">
             <div class="sexp-revision-card-header">
@@ -1032,7 +1032,7 @@ function _resolverPendientes(cfg) {
         return;
     }
 
-    const sanitize = (t) => (t || '').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    const sanitize = sexpEsc;
     const chk = cfg.marcadoPorDefecto ? ' checked' : '';
     const comDis = cfg.marcadoPorDefecto ? '' : ' disabled';  // el comentario sigue al check
 

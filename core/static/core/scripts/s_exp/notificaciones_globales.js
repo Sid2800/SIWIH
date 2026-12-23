@@ -167,8 +167,8 @@ function mostrarModalAlertaSticky(alerta) {
     }
 
     Swal.fire({
-        title: `<span">${alerta.titulo || '¡Aviso!'}</span>`,
-        html: `<div style="font-size: 1.4rem;">${alerta.mensaje}</div>`,
+        title: `<span>${sexpEsc(alerta.titulo) || '¡Aviso!'}</span>`,
+        html: `<div style="font-size: 1.4rem;">${sexpEsc(alerta.mensaje)}</div>`,
         icon: 'info',
         confirmButtonText: '<i class="bi bi-check-circle"></i> Entendido',
         allowOutsideClick: false,
@@ -200,8 +200,8 @@ function mostrarModalAlertaRecuperacion(alerta) {
     if (window.__sexp_modales_activos) window.__sexp_modales_activos.add(clave);
 
     Swal.fire({
-        title: `<span>${alerta.titulo || '¡Aviso!'}</span>`,
-        html: `<div style="font-size: 1.4rem;">${alerta.mensaje}</div>`,
+        title: `<span>${sexpEsc(alerta.titulo) || '¡Aviso!'}</span>`,
+        html: `<div style="font-size: 1.4rem;">${sexpEsc(alerta.mensaje)}</div>`,
         icon: 'warning',
         confirmButtonText: '<i class="bi bi-check-circle"></i> Entendido',
         allowOutsideClick: false,
@@ -258,8 +258,8 @@ function mostrarModalAlertaVencimiento(alerta) {
     }
 
     Swal.fire({
-        title: `<span>${alerta.titulo || '¡ATENCIÓN!'}</span>`,
-        html: `<div style="font-size: 1.4rem;">${alerta.mensaje}</div>`,
+        title: `<span>${sexpEsc(alerta.titulo) || '¡ATENCIÓN!'}</span>`,
+        html: `<div style="font-size: 1.4rem;">${sexpEsc(alerta.mensaje)}</div>`,
         icon: 'error',
         confirmButtonText: '<i class="bi bi-exclamation-triangle"></i> Entendido',
         allowOutsideClick: false,

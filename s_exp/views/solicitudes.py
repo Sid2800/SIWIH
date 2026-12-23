@@ -5,7 +5,6 @@ Parte del paquete s_exp.views (antes views.py monolitico).
 """
 
 
-import json
 from datetime import timedelta
 
 from django.http import JsonResponse, HttpResponse
@@ -22,6 +21,7 @@ from s_exp.models import (
     EstadoSolicitud, EstadoExpedienteFisico,
 )
 from expediente.models import Expediente, PacienteAsignacion
+from expediente.services.parametros import entero, parametros_tabla
 
 #sid
 from core.services.expediente_service import ExpedienteService
@@ -29,11 +29,15 @@ from core.constants.domain_constants import EXP_UBICA_ADMISION_ID
 
 
 from .comunes import (
+    _bloquear_solicitud,
     _es_exp_admin,
     _es_exp_solicitante,
     _fmt_local,
     _get_servicio_unidad_from_rrhh,
+    _leer_cuerpo,
+    _lista_de_ids,
     _registrar_log,
+    _texto,
 )
 
 
@@ -74,16 +78,21 @@ def listar_solicitudes_api(request):
         return JsonResponse({"error": "Sin permisos"}, status=403)
 
     try:
-        draw = int(request.GET.get('draw', 0))
-        start = int(request.GET.get('start', 0))
-        length = int(request.GET.get('length', 20))
+        draw, start, length = parametros_tabla(request, filas=20)
         search_value = request.GET.get('search[value]', '').strip()
         estado_filtro = request.GET.get('estado', '')
 
         # Optimizamos joins para reducir queries N+1: traemos en una sola consulta
         # todas las relaciones necesarias para construir la respuesta.
         qs = SolicitudPrestamo.objects.select_related(
-            'usuario', 'servicio_unidad', 'motivo', 'estado_flujo'
+            'usuario', 'servicio_unidad', 'motivo', 'estado_flujo', 'prestamo'
+        ).prefetch_related(
+            Prefetch(
+                'detalles',
+                queryset=SolicitudExpedienteDetalle.objects.select_related(
+                    'expediente_prestamo__expediente', 'paciente'
+                ),
+            )
         ).annotate(cant_expedientes=Count('detalles'))
 
         if estado_filtro:
@@ -115,12 +124,9 @@ def listar_solicitudes_api(request):
         data = []
         for s in solicitudes:
             # Cada detalle se enriquece con datos vivos del paciente/expediente
-            detalles_info = []
-            for d in s.detalles.select_related(
-                'expediente_prestamo__expediente', 'paciente'
-            ):
-                info = DatosDetalleSolicitud.enriquecer(d)
-                detalles_info.append(info)
+            detalles_info = [
+                DatosDetalleSolicitud.enriquecer(d) for d in s.detalles.all()
+            ]
 
             prestamo_id = None
             try:
@@ -172,21 +178,20 @@ def aprobar_solicitud_api(request):
     if not _es_exp_admin(request.user):
         return JsonResponse({"error": "Sin permisos"}, status=403)
 
-    try:
-        body = json.loads(request.body)
-    except json.JSONDecodeError:
+    body = _leer_cuerpo(request)
+    if body is None:
         return JsonResponse({"error": "Datos inválidos"}, status=400)
 
     solicitud_id = body.get('solicitud_id')
-    tiempo_limite = body.get('tiempo_limite_horas', 24)
-    es_minutos = body.get('es_minutos', False)
-    expedientes_decisiones = body.get('expedientes_decisiones', [])
+    tiempo_limite = entero(body.get('tiempo_limite_horas', 24))
+    es_minutos = bool(body.get('es_minutos', False))
+    expedientes_decisiones = body.get('expedientes_decisiones') or []
 
-    if int(tiempo_limite) < 1:
+    if tiempo_limite < 1:
         return JsonResponse({"error": "El tiempo debe ser mayor a 0"}, status=400)
 
     # Validar tope de 72 horas cuando no es modo minutos (el frontend ya convierte días a horas)
-    if not es_minutos and int(tiempo_limite) > 72:
+    if not es_minutos and tiempo_limite > 72:
         return JsonResponse({"error": "El tiempo máximo de préstamo es 72 horas (3 días)"}, status=400)
 
     # Mapa de decisiones: {detalle_id: {aprobado, observaciones}}
@@ -198,52 +203,99 @@ def aprobar_solicitud_api(request):
         aprobado = d.get('aprobado', True)
         mapa_decisiones[det_id] = {
             'aprobado': aprobado,
-            'observaciones': (d.get('observaciones') or '').strip(),
+            'observaciones': _texto(d.get('observaciones')),
         }
 
     try:
-        solicitud = SolicitudPrestamo.objects.get(id=solicitud_id, estado_flujo_id=EstadoSolicitud.id_de('SOL_PENDIENTE'))
-    except SolicitudPrestamo.DoesNotExist:
-        return JsonResponse({"error": "Solicitud no encontrada o ya procesada"}, status=404)
+        with transaction.atomic():
+            solicitud = _bloquear_solicitud(
+                solicitud_id, estado_flujo_id=EstadoSolicitud.id_de('SOL_PENDIENTE')
+            )
+            detalles = list(solicitud.detalles.select_related('expediente_prestamo__expediente'))
 
-    try:
-        detalles = list(solicitud.detalles.select_related('expediente_prestamo__expediente'))
+            # Verificar que los expedientes aprobados estén disponibles
+            for d in detalles:
+                info = mapa_decisiones.get(d.id, {'aprobado': True, 'observaciones': ''})
+                if info['aprobado'] and d.expediente_prestamo.estado_id == EstadoExpedienteFisico.id_de('EXP_PRESTADO'):
+                    return JsonResponse({
+                        "error": f"El expediente #{d.expediente_prestamo.expediente.numero} ya no está disponible"
+                    }, status=400)
 
-        # Verificar que los expedientes aprobados estén disponibles
-        for d in detalles:
-            info = mapa_decisiones.get(d.id, {'aprobado': True, 'observaciones': ''})
-            if info['aprobado'] and d.expediente_prestamo.estado_id == EstadoExpedienteFisico.id_de('EXP_PRESTADO'):
-                return JsonResponse({
-                    "error": f"El expediente #{d.expediente_prestamo.expediente.numero} ya no está disponible"
-                }, status=400)
+            # Aplicar decisiones por expediente
+            aprobados = []
+            rechazados = []
+            for d in detalles:
+                info = mapa_decisiones.get(d.id, {'aprobado': True, 'observaciones': ''})
+                d.aprobado = info['aprobado']
+                # Guardar SIEMPRE las observaciones (tanto aprobados como rechazados pueden tenerlas)
+                d.motivo_rechazo_individual = info['observaciones'] or None
+                if info['aprobado']:
+                    aprobados.append(d)
+                else:
+                    rechazados.append(d)
+                d.save()
 
-        # Aplicar decisiones por expediente
-        aprobados = []
-        rechazados = []
-        for d in detalles:
-            info = mapa_decisiones.get(d.id, {'aprobado': True, 'observaciones': ''})
-            d.aprobado = info['aprobado']
-            # Guardar SIEMPRE las observaciones (tanto aprobados como rechazados pueden tenerlas)
-            d.motivo_rechazo_individual = info['observaciones'] or None
-            if info['aprobado']:
-                aprobados.append(d)
-            else:
-                rechazados.append(d)
-            d.save()
+            # Texto motivo general: usamos las primeras observaciones de rechazados (para Prestamo.motivo_rechazo si aplica)
+            motivo_rechazo_general = " | ".join(
+                f"#{d.expediente_prestamo.expediente.numero}: {d.motivo_rechazo_individual}"
+                for d in rechazados if d.motivo_rechazo_individual
+            )
 
-        # Texto motivo general: usamos las primeras observaciones de rechazados (para Prestamo.motivo_rechazo si aplica)
-        motivo_rechazo_general = " | ".join(
-            f"#{d.expediente_prestamo.expediente.numero}: {d.motivo_rechazo_individual}"
-            for d in rechazados if d.motivo_rechazo_individual
-        )
+            todos_rechazados = len(aprobados) == 0
 
-        todos_rechazados = len(aprobados) == 0
+            if todos_rechazados:
+                # Rechazar toda la solicitud
+                solicitud.estado_flujo_id = EstadoSolicitud.id_de('SOL_RECHAZADA')
+                solicitud.save()
 
-        if todos_rechazados:
-            # Rechazar toda la solicitud
-            solicitud.estado_flujo_id = EstadoSolicitud.id_de('SOL_RECHAZADA')
+                for d in rechazados:
+                    ep = d.expediente_prestamo
+                    estado_ant = ep.estado
+                    ep.estado_id = EstadoExpedienteFisico.id_de('EXP_DISPONIBLE')
+                    ep.save()
+                    ExpedienteEstadoLog.objects.create(
+                        expediente=ep.expediente,
+                        estado_anterior=estado_ant,
+                        estado_nuevo_id=EstadoExpedienteFisico.id_de('EXP_DISPONIBLE'),
+                        usuario=request.user,
+                        solicitud=solicitud,
+                        observacion=f"Liberado: todos los expedientes rechazados. Motivo: {motivo_rechazo_general}"
+                    )
+
+                Prestamo.objects.create(
+                    solicitud=solicitud,
+                    admin_aprobador=request.user,
+                    motivo_rechazo=motivo_rechazo_general,
+                    estado_id=EstadoPrestamo.id_de('Cerrado')
+                )
+
+                _registrar_log(
+                    request.user, 'SOLICITUD_RECHAZADA',
+                    f'Solicitud #{solicitud.id} rechazada (todos los expedientes rechazados individualmente). Motivo: {motivo_rechazo_general}',
+                    'SolicitudPrestamo', solicitud.id
+                )
+                return JsonResponse({"success": True, "todos_rechazados": True})
+
+            # Al menos un expediente aprobado: continuar con la solicitud
+            solicitud.estado_flujo_id = EstadoSolicitud.id_de('SOL_APROBADA_ORGANIZANDO')
             solicitud.save()
 
+            # Aprobados → EXP_APARTADO
+            for d in aprobados:
+                if d.expediente_prestamo.estado_id != EstadoExpedienteFisico.id_de('EXP_APARTADO'):
+                    estado_ant = d.expediente_prestamo.estado
+                    d.expediente_prestamo.estado_id = EstadoExpedienteFisico.id_de('EXP_APARTADO')
+                    d.expediente_prestamo.save()
+                    ExpedienteEstadoLog.objects.create(
+                        expediente=d.expediente_prestamo.expediente,
+                        estado_anterior=estado_ant,
+                        estado_nuevo_id=EstadoExpedienteFisico.id_de('EXP_APARTADO'),
+                        usuario=request.user,
+                        solicitud=solicitud,
+                        observacion="Apartado al aprobar solicitud"
+                    )
+
+            # Rechazados → EXP_DISPONIBLE
             for d in rechazados:
                 ep = d.expediente_prestamo
                 estado_ant = ep.estado
@@ -255,75 +307,29 @@ def aprobar_solicitud_api(request):
                     estado_nuevo_id=EstadoExpedienteFisico.id_de('EXP_DISPONIBLE'),
                     usuario=request.user,
                     solicitud=solicitud,
-                    observacion=f"Liberado: todos los expedientes rechazados. Motivo: {motivo_rechazo_general}"
+                    observacion=f"No se prestará en esta solicitud. Motivo: {motivo_rechazo_general}"
                 )
 
-            Prestamo.objects.create(
+            prestamo = Prestamo.objects.create(
                 solicitud=solicitud,
                 admin_aprobador=request.user,
-                motivo_rechazo=motivo_rechazo_general,
-                estado_id=EstadoPrestamo.id_de('Cerrado')
+                tiempo_limite_horas=tiempo_limite,
+                es_minutos=es_minutos,
+                estado_id=EstadoPrestamo.id_de('Activo')
             )
 
+            detalle_rechazo = f" ({len(rechazados)} expediente(s) rechazado(s))" if rechazados else ""
             _registrar_log(
-                request.user, 'SOLICITUD_RECHAZADA',
-                f'Solicitud #{solicitud.id} rechazada (todos los expedientes rechazados individualmente). Motivo: {motivo_rechazo_general}',
-                'SolicitudPrestamo', solicitud.id
-            )
-            return JsonResponse({"success": True, "todos_rechazados": True})
-
-        # Al menos un expediente aprobado: continuar con la solicitud
-        solicitud.estado_flujo_id = EstadoSolicitud.id_de('SOL_APROBADA_ORGANIZANDO')
-        solicitud.save()
-
-        # Aprobados → EXP_APARTADO
-        for d in aprobados:
-            if d.expediente_prestamo.estado_id != EstadoExpedienteFisico.id_de('EXP_APARTADO'):
-                estado_ant = d.expediente_prestamo.estado
-                d.expediente_prestamo.estado_id = EstadoExpedienteFisico.id_de('EXP_APARTADO')
-                d.expediente_prestamo.save()
-                ExpedienteEstadoLog.objects.create(
-                    expediente=d.expediente_prestamo.expediente,
-                    estado_anterior=estado_ant,
-                    estado_nuevo_id=EstadoExpedienteFisico.id_de('EXP_APARTADO'),
-                    usuario=request.user,
-                    solicitud=solicitud,
-                    observacion="Apartado al aprobar solicitud"
-                )
-
-        # Rechazados → EXP_DISPONIBLE
-        for d in rechazados:
-            ep = d.expediente_prestamo
-            estado_ant = ep.estado
-            ep.estado_id = EstadoExpedienteFisico.id_de('EXP_DISPONIBLE')
-            ep.save()
-            ExpedienteEstadoLog.objects.create(
-                expediente=ep.expediente,
-                estado_anterior=estado_ant,
-                estado_nuevo_id=EstadoExpedienteFisico.id_de('EXP_DISPONIBLE'),
-                usuario=request.user,
-                solicitud=solicitud,
-                observacion=f"No se prestará en esta solicitud. Motivo: {motivo_rechazo_general}"
+                request.user, 'SOLICITUD_APROBADA',
+                f'Solicitud #{solicitud.id} aprobada{detalle_rechazo}. En proceso de organización.',
+                'Prestamo', prestamo.id
             )
 
-        prestamo = Prestamo.objects.create(
-            solicitud=solicitud,
-            admin_aprobador=request.user,
-            tiempo_limite_horas=int(tiempo_limite),
-            es_minutos=es_minutos,
-            estado_id=EstadoPrestamo.id_de('Activo')
-        )
+            log_info(f"Solicitud #{solicitud.id} aprobada por {request.user.username}", app=LogApp.S_EXP)
+            return JsonResponse({"success": True, "todos_rechazados": False, "prestamo_id": prestamo.id})
 
-        detalle_rechazo = f" ({len(rechazados)} expediente(s) rechazado(s))" if rechazados else ""
-        _registrar_log(
-            request.user, 'SOLICITUD_APROBADA',
-            f'Solicitud #{solicitud.id} aprobada{detalle_rechazo}. En proceso de organización.',
-            'Prestamo', prestamo.id
-        )
-
-        log_info(f"Solicitud #{solicitud.id} aprobada por {request.user.username}", app=LogApp.S_EXP)
-        return JsonResponse({"success": True, "todos_rechazados": False, "prestamo_id": prestamo.id})
-
+    except SolicitudPrestamo.DoesNotExist:
+        return JsonResponse({"error": "Solicitud no encontrada o ya procesada"}, status=404)
     except Exception as e:
         log_error(f"Error en aprobar_solicitud_api: {e}", app=LogApp.S_EXP)
         return JsonResponse({"error": "Error interno del servidor"}, status=500)
@@ -437,7 +443,6 @@ def imprimir_solicitud_pdf(request, solicitud_id):
 
 
 @csrf_protect
-@csrf_protect
 @require_POST
 def revisar_entrega_api(request):
     """
@@ -449,33 +454,26 @@ def revisar_entrega_api(request):
     if not _es_exp_admin(request.user):
         return JsonResponse({"error": "Sin permisos"}, status=403)
 
-    try:
-        body = json.loads(request.body)
-    except json.JSONDecodeError:
+    body = _leer_cuerpo(request)
+    if body is None:
         return JsonResponse({"error": "Datos inválidos"}, status=400)
 
     solicitud_id = body.get('solicitud_id')
-    decisiones = body.get('decisiones', [])
+    decisiones = body.get('decisiones') or []
 
     try:
-        solicitud = SolicitudPrestamo.objects.get(
-            id=solicitud_id, estado_flujo_id=EstadoSolicitud.id_de('SOL_APROBADA_ORGANIZANDO')
-        )
-    except SolicitudPrestamo.DoesNotExist:
-        return JsonResponse({"error": "Solicitud no encontrada o no está en revisión"}, status=404)
-
-    try:
-        mapa = {d.get('detalle_id'): d for d in decisiones if d.get('detalle_id') is not None}
-        cambios = 0
-        # Atómico: si algo falla a mitad, no queda la revisión aplicada a medias
-        # (expedientes con estado cambiado pero detalles sin actualizar).
         with transaction.atomic():
+            solicitud = _bloquear_solicitud(
+                solicitud_id, estado_flujo_id=EstadoSolicitud.id_de('SOL_APROBADA_ORGANIZANDO')
+            )
+            mapa = {d.get('detalle_id'): d for d in decisiones if d.get('detalle_id') is not None}
+            cambios = 0
             for d in solicitud.detalles.select_related('expediente_prestamo__expediente'):
                 info = mapa.get(d.id)
                 if info is None:
                     continue
                 encontrado = bool(info.get('encontrado', True))
-                comentario = (info.get('comentario') or '').strip()
+                comentario = _texto(info.get('comentario'))
                 # "Préstamo pendiente": el expediente SÍ se encontró pero todavía no
                 # se entrega. Solo aplica si está marcado como encontrado; si se
                 # desmarca "encontrado", la marca y su comentario se limpian.
@@ -548,28 +546,31 @@ def revisar_entrega_api(request):
                     d.save()
                     cambios += 1
 
-        # Si todos los expedientes quedaron rechazados, cerrar la solicitud
-        aprobados_restantes = solicitud.detalles.filter(aprobado=True).count()
-        if aprobados_restantes == 0:
-            solicitud.estado_flujo_id = EstadoSolicitud.id_de('SOL_RECHAZADA')
-            solicitud.save()
-            try:
-                p = solicitud.prestamo
-                p.estado_id = EstadoPrestamo.id_de('Cerrado')
-                p.save()
-            except Exception:
-                pass
+            # Si todos los expedientes quedaron rechazados, cerrar la solicitud
+            aprobados_restantes = solicitud.detalles.filter(aprobado=True).count()
+            if aprobados_restantes == 0:
+                solicitud.estado_flujo_id = EstadoSolicitud.id_de('SOL_RECHAZADA')
+                solicitud.save()
+                try:
+                    p = solicitud.prestamo
+                    p.estado_id = EstadoPrestamo.id_de('Cerrado')
+                    p.save()
+                except Prestamo.DoesNotExist:
+                    pass
 
-        _registrar_log(
-            request.user, 'REVISION_ENTREGA',
-            f'Revisión de entrega para solicitud #{solicitud.id}: {cambios} cambio(s).',
-            'SolicitudPrestamo', solicitud.id
-        )
-        return JsonResponse({
-            "success": True,
-            "cambios": cambios,
-            "todos_rechazados": aprobados_restantes == 0,
-        })
+            _registrar_log(
+                request.user, 'REVISION_ENTREGA',
+                f'Revisión de entrega para solicitud #{solicitud.id}: {cambios} cambio(s).',
+                'SolicitudPrestamo', solicitud.id
+            )
+            return JsonResponse({
+                "success": True,
+                "cambios": cambios,
+                "todos_rechazados": aprobados_restantes == 0,
+            })
+
+    except SolicitudPrestamo.DoesNotExist:
+        return JsonResponse({"error": "Solicitud no encontrada o no está en revisión"}, status=404)
     except Exception as e:
         log_error(f"Error en revisar_entrega_api: {e}", app=LogApp.S_EXP)
         return JsonResponse({"error": "Error interno del servidor"}, status=500)
@@ -582,25 +583,30 @@ def marcar_listo_recojer_api(request):
     if not _es_exp_admin(request.user):
         return JsonResponse({"error": "Sin permisos"}, status=403)
 
+    body = _leer_cuerpo(request)
+    if body is None:
+        return JsonResponse({"error": "Datos inválidos"}, status=400)
+
     try:
-        body = json.loads(request.body)
-        solicitud_id = body.get('solicitud_id')
+        with transaction.atomic():
+            solicitud = _bloquear_solicitud(
+                body.get('solicitud_id'),
+                estado_flujo_id=EstadoSolicitud.id_de('SOL_APROBADA_ORGANIZANDO'),
+            )
+            # Validar que al menos un expediente siga aprobado
+            if solicitud.detalles.filter(aprobado=True).count() == 0:
+                return JsonResponse({"error": "No hay expedientes aprobados para entregar"}, status=400)
+            solicitud.estado_flujo_id = EstadoSolicitud.id_de('SOL_LISTO_RECOGER')
+            solicitud.notificado_listo = False  # Reset para que el sistema dispare la alerta al usuario
+            solicitud.save()
 
-        solicitud = SolicitudPrestamo.objects.get(id=solicitud_id, estado_flujo_id=EstadoSolicitud.id_de('SOL_APROBADA_ORGANIZANDO'))
-        # Validar que al menos un expediente siga aprobado
-        if solicitud.detalles.filter(aprobado=True).count() == 0:
-            return JsonResponse({"error": "No hay expedientes aprobados para entregar"}, status=400)
-        solicitud.estado_flujo_id = EstadoSolicitud.id_de('SOL_LISTO_RECOGER')
-        solicitud.notificado_listo = False  # Reset para que el sistema dispare la alerta al usuario
-        solicitud.save()
+            _registrar_log(
+                request.user, 'SOLICITUD_LISTA',
+                f'Solicitud #{solicitud.id} marcada como lista para recoger.',
+                'SolicitudPrestamo', solicitud.id
+            )
 
-        _registrar_log(
-            request.user, 'SOLICITUD_LISTA',
-            f'Solicitud #{solicitud.id} marcada como lista para recoger.',
-            'SolicitudPrestamo', solicitud.id
-        )
-
-        return JsonResponse({"success": True})
+            return JsonResponse({"success": True})
     except SolicitudPrestamo.DoesNotExist:
         return JsonResponse({"error": "Solicitud no encontrada o no está en proceso de organización"}, status=404)
     except Exception as e:
@@ -623,58 +629,58 @@ def rechazar_solicitud_api(request):
     if not _es_exp_admin(request.user):
         return JsonResponse({"error": "Sin permisos"}, status=403)
 
-    try:
-        body = json.loads(request.body)
-    except json.JSONDecodeError:
+    body = _leer_cuerpo(request)
+    if body is None:
         return JsonResponse({"error": "Datos inválidos"}, status=400)
 
     solicitud_id = body.get('solicitud_id')
-    motivo_rechazo = body.get('motivo_rechazo', '').strip()
+    motivo_rechazo = _texto(body.get('motivo_rechazo'))
 
     if not motivo_rechazo:
         return JsonResponse({"error": "El motivo de rechazo es obligatorio"}, status=400)
 
     try:
-        solicitud = SolicitudPrestamo.objects.get(id=solicitud_id, estado_flujo_id=EstadoSolicitud.id_de('SOL_PENDIENTE'))
-    except SolicitudPrestamo.DoesNotExist:
-        return JsonResponse({"error": "Solicitud no encontrada o ya procesada"}, status=404)
+        with transaction.atomic():
+            solicitud = _bloquear_solicitud(
+                solicitud_id, estado_flujo_id=EstadoSolicitud.id_de('SOL_PENDIENTE')
+            )
+            solicitud.estado_flujo_id = EstadoSolicitud.id_de('SOL_RECHAZADA')
+            solicitud.save()
 
-    try:
-        solicitud.estado_flujo_id = EstadoSolicitud.id_de('SOL_RECHAZADA')
-        solicitud.save()
+            # Liberar expedientes: volver a ponerlos disponibles
+            for detalle in solicitud.detalles.select_related('expediente_prestamo'):
+                ep = detalle.expediente_prestamo
+                estado_anterior = ep.estado
+                ep.estado_id = EstadoExpedienteFisico.id_de('EXP_DISPONIBLE')
+                ep.save()
 
-        # Liberar expedientes: volver a ponerlos disponibles
-        for detalle in solicitud.detalles.select_related('expediente_prestamo'):
-            ep = detalle.expediente_prestamo
-            estado_anterior = ep.estado
-            ep.estado_id = EstadoExpedienteFisico.id_de('EXP_DISPONIBLE')
-            ep.save()
+                ExpedienteEstadoLog.objects.create(
+                    expediente=ep.expediente,
+                    estado_anterior=estado_anterior,
+                    estado_nuevo_id=EstadoExpedienteFisico.id_de('EXP_DISPONIBLE'),
+                    usuario=request.user,
+                    solicitud=solicitud,
+                    observacion=f"Expediente liberado por rechazo de solicitud. Motivo: {motivo_rechazo}"
+                )
 
-            ExpedienteEstadoLog.objects.create(
-                expediente=ep.expediente,
-                estado_anterior=estado_anterior,
-                estado_nuevo_id=EstadoExpedienteFisico.id_de('EXP_DISPONIBLE'),
-                usuario=request.user,
+            Prestamo.objects.create(
                 solicitud=solicitud,
-                observacion=f"Expediente liberado por rechazo de solicitud. Motivo: {motivo_rechazo}"
+                admin_aprobador=request.user,
+                motivo_rechazo=motivo_rechazo,
+                estado_id=EstadoPrestamo.id_de('Cerrado')
             )
 
-        Prestamo.objects.create(
-            solicitud=solicitud,
-            admin_aprobador=request.user,
-            motivo_rechazo=motivo_rechazo,
-            estado_id=EstadoPrestamo.id_de('Cerrado')
-        )
+            _registrar_log(
+                request.user, 'SOLICITUD_RECHAZADA',
+                f'Solicitud #{solicitud.id} rechazada. Motivo: {motivo_rechazo}',
+                'SolicitudPrestamo', solicitud.id
+            )
 
-        _registrar_log(
-            request.user, 'SOLICITUD_RECHAZADA',
-            f'Solicitud #{solicitud.id} rechazada. Motivo: {motivo_rechazo}',
-            'SolicitudPrestamo', solicitud.id
-        )
+            log_info(f"Solicitud #{solicitud.id} rechazada por {request.user.username}", app=LogApp.S_EXP)
+            return JsonResponse({"success": True})
 
-        log_info(f"Solicitud #{solicitud.id} rechazada por {request.user.username}", app=LogApp.S_EXP)
-        return JsonResponse({"success": True})
-
+    except SolicitudPrestamo.DoesNotExist:
+        return JsonResponse({"error": "Solicitud no encontrada o ya procesada"}, status=404)
     except Exception as e:
         log_error(f"Error en rechazar_solicitud_api: {e}", app=LogApp.S_EXP)
         return JsonResponse({"error": "Error interno del servidor"}, status=500)
@@ -691,16 +697,18 @@ def crear_solicitud_api(request):
     if not _es_exp_solicitante(request.user):
         return JsonResponse({"error": "Sin permisos"}, status=403)
 
-    try:
-        body = json.loads(request.body)
-    except json.JSONDecodeError:
+    body = _leer_cuerpo(request)
+    if body is None:
         return JsonResponse({"error": "Datos inválidos"}, status=400)
 
-    expediente_ids = body.get('expedientes', [])  # lista de expediente IDs (de tabla Expediente)
-    motivo_id = body.get('motivo_id')
-    observaciones = body.get('observaciones', '').strip()
+    # Sin repetidos: el mismo expediente dos veces crearía dos detalles.
+    expediente_ids = _lista_de_ids(body.get('expedientes') or [])
+    motivo_id = entero(body.get('motivo_id'))
+    observaciones = _texto(body.get('observaciones'))
     tiempo_sugerido_horas = body.get('tiempo_sugerido_horas')
 
+    if expediente_ids is None:
+        return JsonResponse({"error": "Expedientes no válidos"}, status=400)
     if not expediente_ids:
         return JsonResponse({"error": "Debe seleccionar al menos un expediente"}, status=400)
     if not motivo_id:
@@ -735,49 +743,53 @@ def crear_solicitud_api(request):
     # en vivo (ver s_exp/services/datos_solicitud.py → DatosSolicitud.unidad_nombre).
 
     try:
-
-        # Verificar que existan y no estén prestados o en proceso
-        prestados = set(
-            ExpedientePrestamo.objects.filter(estado_id=EstadoExpedienteFisico.id_de('EXP_PRESTADO'))
-            .values_list('expediente_id', flat=True)
-        )
-        en_proceso = set(
-            SolicitudExpedienteDetalle.objects.filter(
-                solicitud__estado_flujo_id__in=EstadoSolicitud.ids_de(['SOL_PENDIENTE', 'SOL_APROBADA_ORGANIZANDO']),
-                aprobado=True,
-            ).values_list('expediente_prestamo__expediente_id', flat=True)
-        )
-        expedientes_prestados_ids = prestados | en_proceso
-
-        expedientes = Expediente.objects.filter(id__in=expediente_ids)
-        if expedientes.count() != len(expediente_ids):
-            return JsonResponse({"error": "Algunos expedientes no fueron encontrados"}, status=400)
-
-        for exp in expedientes:
-            if exp.id in expedientes_prestados_ids:
-                return JsonResponse({
-                    "error": f"El expediente #{exp.numero} ya no está disponible"
-                }, status=400)
-            
-            #sid 7.7.26 
-            # ID fijo de ExpedienteUbicacion correspondiente a ADMISION. = 1
-            if not exp.ubicacion or exp.ubicacion.id != EXP_UBICA_ADMISION_ID: # id ubicacionExpdiente // para Admision
-                return JsonResponse({
-                    "error": (
-                        f"El expediente #{exp.numero} no se encuentra en Admisión. "
-                        f"Ubicación actual: {exp.ubicacion.descripcion}"
-                    )
-                }, status=400)
-            
-
-
-        apartado_id = EstadoExpedienteFisico.id_de('EXP_APARTADO')
-
-        # TODO atómico: la solicitud, sus detalles y los logs se crean dentro de
-        # una transacción. Si algo falla a la mitad, NO se persiste nada (no quedan
-        # solicitudes "huérfanas" sin detalles). Los detalles y logs se insertan en
-        # bloque con bulk_create (1 query por tabla en vez de N).
         with transaction.atomic():
+            # Se bloquean ANTES de comprobar la disponibilidad: si dos personas piden
+            # el mismo expediente a la vez, la segunda espera y ya lo ve apartado.
+            # Siempre en el mismo orden (por id) para que no se traben entre sí.
+            expedientes = list(
+                Expediente.objects.select_for_update().filter(id__in=expediente_ids).order_by('id')
+            )
+
+            # Verificar que existan y no estén prestados o en proceso
+            prestados = set(
+                ExpedientePrestamo.objects.filter(estado_id=EstadoExpedienteFisico.id_de('EXP_PRESTADO'))
+                .values_list('expediente_id', flat=True)
+            )
+            en_proceso = set(
+                SolicitudExpedienteDetalle.objects.filter(
+                    solicitud__estado_flujo_id__in=EstadoSolicitud.ids_de(['SOL_PENDIENTE', 'SOL_APROBADA_ORGANIZANDO']),
+                    aprobado=True,
+                ).values_list('expediente_prestamo__expediente_id', flat=True)
+            )
+            expedientes_prestados_ids = prestados | en_proceso
+
+            if len(expedientes) != len(expediente_ids):
+                return JsonResponse({"error": "Algunos expedientes no fueron encontrados"}, status=400)
+
+            for exp in expedientes:
+                if exp.id in expedientes_prestados_ids:
+                    return JsonResponse({
+                        "error": f"El expediente #{exp.numero} ya no está disponible"
+                    }, status=400)
+            
+                #sid 7.7.26 
+                # ID fijo de ExpedienteUbicacion correspondiente a ADMISION. = 1
+                if not exp.ubicacion or exp.ubicacion.id != EXP_UBICA_ADMISION_ID: # id ubicacionExpdiente // para Admision
+                    return JsonResponse({
+                        "error": (
+                            f"El expediente #{exp.numero} no se encuentra en Admisión. "
+                            f"Ubicación actual: {exp.ubicacion.descripcion if exp.ubicacion else 'sin registrar'}"
+                        )
+                    }, status=400)
+            
+
+
+            apartado_id = EstadoExpedienteFisico.id_de('EXP_APARTADO')
+
+            # La solicitud, sus detalles y los logs van en esta misma transacción: si
+            # algo falla a la mitad no queda una solicitud huérfana. Detalles y logs se
+            # insertan en bloque (una consulta por tabla).
             # Crear solicitud (sin snapshots de texto; solo referencia FK)
             solicitud = SolicitudPrestamo.objects.create(
                 usuario=request.user,
@@ -836,7 +848,7 @@ def crear_solicitud_api(request):
 
         _registrar_log(
             request.user, 'SOLICITUD_CREADA',
-            f'Solicitud #{solicitud.id} creada con {expedientes.count()} expedientes.',
+            f'Solicitud #{solicitud.id} creada con {len(expedientes)} expedientes.',
             'SolicitudPrestamo', solicitud.id
         )
 
@@ -844,7 +856,7 @@ def crear_solicitud_api(request):
         return JsonResponse({
             "success": True,
             "solicitud_id": solicitud.id,
-            "mensaje": f"Solicitud #{solicitud.id} creada exitosamente con {expedientes.count()} expediente(s)."
+            "mensaje": f"Solicitud #{solicitud.id} creada exitosamente con {len(expedientes)} expediente(s)."
         })
 
     except Exception as e:

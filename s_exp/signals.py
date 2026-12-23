@@ -118,7 +118,9 @@ def avisar_cambio(sender, instance, created, **kwargs):
             for seccion in secciones:
                 _emitir(seccion, ts, codigo, usuario_id=dueno_id, actor_id=actor_id)
 
-        transaction.on_commit(enviar)
+        # robust: el cambio ya quedó guardado; si el aviso falla, se registra y
+        # no convierte en error una operación que sí se hizo.
+        transaction.on_commit(enviar, robust=True)
 
     except Exception as e:
         # Un fallo avisando no puede tumbar la operacion que lo provoco. Si

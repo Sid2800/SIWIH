@@ -11,7 +11,7 @@ import asyncio
 
 from channels.testing import WebsocketCommunicator
 from django.contrib.auth.models import AnonymousUser, User
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
 from django.urls import reverse
 
 from s_exp.consumers import CambiosConsumer, grupo_de_seccion, grupo_de_usuario
@@ -530,3 +530,235 @@ class ProximoChequeoDeAlertasTests(DatosDePrestamoMixin, TestCase):
     def test_vencido_repite_cada_cinco_minutos(self):
         self.crear_prestamo(self.admin, 'SOL_EN_PRESTAMO', 'Vencido', minutos_limite=-30)
         self.assertAlmostEqual(self._proximo(), 300, delta=2)
+
+
+# ---------------------------------------------------------------------------
+# Permisos, entradas inválidas y dobles clics
+# ---------------------------------------------------------------------------
+
+class SeguridadDePrestamosTests(DatosDePrestamoMixin, TestCase):
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = cls.crear_admin("zz_seg")
+        cls.sin_rol = User.objects.create_user("zz_seg_nadie", password="x")
+
+    def setUp(self):
+        self.client.force_login(self.admin)
+
+    def _post(self, nombre, datos, cliente=None):
+        import json
+        return (cliente or self.client).post(
+            reverse(nombre), json.dumps(datos), content_type="application/json"
+        )
+
+    def _solicitud_pendiente(self, n=1):
+        from s_exp.models import EstadoSolicitud, Prestamo
+        p = self.crear_prestamo(self.admin, "SOL_PENDIENTE", "Activo", n_detalles=n)
+        solicitud = p.solicitud
+        Prestamo.objects.filter(pk=p.pk).delete()
+        self.assertEqual(
+            solicitud.estado_flujo_id, EstadoSolicitud.id_de("SOL_PENDIENTE")
+        )
+        solicitud.detalles.first().expediente_prestamo.__class__.objects.update(
+            estado_id=self._fisico("EXP_APARTADO")
+        )
+        return solicitud
+
+    def _fisico(self, codigo):
+        from s_exp.models import EstadoExpedienteFisico
+        return EstadoExpedienteFisico.id_de(codigo)
+
+    def test_los_avisos_exigen_el_token_csrf(self):
+        from django.test import Client
+        cliente = Client(enforce_csrf_checks=True)
+        cliente.force_login(self.admin)
+        for nombre in (
+            "s_exp_notificado_listo_api",
+            "s_exp_vencimiento_leido_api",
+            "s_exp_recuperacion_leida_api",
+        ):
+            with self.subTest(ruta=nombre):
+                self.assertEqual(self._post(nombre, {}, cliente).status_code, 403)
+
+    def test_los_historiales_no_se_abren_sin_rol(self):
+        for nombre in (
+            "s_exp_historial_prestamos_paciente_api",
+            "s_exp_historial_prestamos_expediente_api",
+        ):
+            with self.subTest(ruta=nombre):
+                url = reverse(nombre, args=[1])
+                self.client.force_login(self.sin_rol)
+                self.assertEqual(self.client.get(url).status_code, 403)
+                self.client.force_login(self.admin)
+                self.assertEqual(self.client.get(url).status_code, 200)
+
+    def test_las_tablas_tienen_tope_y_toleran_parametros_malos(self):
+        for _ in range(3):
+            self.crear_prestamo(self.admin, "SOL_EN_PRESTAMO", "Entregado")
+        for nombre in (
+            "s_exp_listar_solicitudes_api",
+            "s_exp_prestamos_activos_api",
+            "s_exp_historial_api",
+        ):
+            with self.subTest(ruta=nombre):
+                url = reverse(nombre)
+                malo = self.client.get(
+                    url, {"draw": "x", "start": "-4", "length": "abc"}
+                )
+                self.assertEqual(malo.status_code, 200)
+                self.assertEqual(len(malo.json()["data"]), 3)
+                uno = self.client.get(url, {"start": 1, "length": 1})
+                self.assertEqual(len(uno.json()["data"]), 1)
+
+    def test_el_tope_es_de_cien_filas(self):
+        from django.test import RequestFactory
+        from expediente.services.parametros import parametros_tabla
+        pedido = RequestFactory().get("/", {"start": "5", "length": "20000"})
+        self.assertEqual(parametros_tabla(pedido), (0, 5, 100))
+
+    def test_listar_solicitudes_no_consulta_por_fila(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        url = reverse("s_exp_listar_solicitudes_api")
+
+        def consultas():
+            with CaptureQueriesContext(connection, ) as c:
+                self.assertEqual(self.client.get(url).status_code, 200)
+            return len(c)
+
+        self.crear_prestamo(self.admin, "SOL_EN_PRESTAMO", "Entregado")
+        consultas()
+        con_una = consultas()
+        for _ in range(5):
+            self.crear_prestamo(self.admin, "SOL_EN_PRESTAMO", "Entregado")
+        self.assertEqual(consultas(), con_una)
+
+    def test_un_cuerpo_invalido_responde_400_y_no_500(self):
+        solicitud = self._solicitud_pendiente()
+        casos = (
+            ("s_exp_aprobar_solicitud_api", []),
+            ("s_exp_aprobar_solicitud_api",
+             {"solicitud_id": solicitud.id, "tiempo_limite_horas": "dos"}),
+            ("s_exp_rechazar_solicitud_api", {"solicitud_id": 1, "motivo_rechazo": None}),
+            ("s_exp_marcar_entregado_api", []),
+            ("s_exp_marcar_listo_api", []),
+            ("s_exp_crear_solicitud_api", {"expedientes": ["x"], "motivo_id": 1}),
+            ("s_exp_recuperar_expedientes_api", {"detalle_ids": ["x"]}),
+        )
+        for nombre, cuerpo in casos:
+            with self.subTest(ruta=nombre, cuerpo=cuerpo):
+                self.assertEqual(self._post(nombre, cuerpo).status_code, 400)
+
+    def test_si_la_aprobacion_falla_a_medias_no_queda_nada(self):
+        from unittest import mock
+        from s_exp.models import EstadoSolicitud, Prestamo
+        solicitud = self._solicitud_pendiente()
+        with mock.patch.object(
+            Prestamo.objects, "create", side_effect=RuntimeError("se cayó")
+        ):
+            respuesta = self._post(
+                "s_exp_aprobar_solicitud_api",
+                {"solicitud_id": solicitud.id, "tiempo_limite_horas": 24},
+            )
+        self.assertEqual(respuesta.status_code, 500)
+        solicitud.refresh_from_db()
+        self.assertEqual(
+            solicitud.estado_flujo_id, EstadoSolicitud.id_de("SOL_PENDIENTE")
+        )
+
+    def test_si_la_entrega_falla_a_medias_no_queda_nada(self):
+        from unittest import mock
+        from s_exp.models import EstadoPrestamo, ExpedienteEstadoLog
+        p = self.crear_prestamo(self.admin, "SOL_LISTO_RECOGER", "Activo")
+        with mock.patch.object(
+            ExpedienteEstadoLog.objects, "create", side_effect=RuntimeError("se cayó")
+        ):
+            respuesta = self._post("s_exp_marcar_entregado_api", {"prestamo_id": p.id})
+        self.assertEqual(respuesta.status_code, 500)
+        p.refresh_from_db()
+        self.assertEqual(p.estado_id, EstadoPrestamo.id_de("Activo"))
+        self.assertIsNone(p.fecha_entrega)
+
+    def test_aprobar_y_entregar_siguen_funcionando(self):
+        solicitud = self._solicitud_pendiente(2)
+        r = self._post(
+            "s_exp_aprobar_solicitud_api",
+            {"solicitud_id": solicitud.id, "tiempo_limite_horas": 24},
+        )
+        self.assertEqual(r.status_code, 200, r.content)
+        repetida = self._post(
+            "s_exp_aprobar_solicitud_api",
+            {"solicitud_id": solicitud.id, "tiempo_limite_horas": 24},
+        )
+        self.assertEqual(repetida.status_code, 404)
+        self.assertEqual(
+            self._post(
+                "s_exp_marcar_listo_api", {"solicitud_id": solicitud.id}
+            ).status_code, 200,
+        )
+        datos = {"prestamo_id": r.json()["prestamo_id"]}
+        self.assertEqual(
+            self._post("s_exp_marcar_entregado_api", datos).status_code, 200
+        )
+        self.assertEqual(
+            self._post("s_exp_marcar_entregado_api", datos).status_code, 404
+        )
+
+    def test_un_expediente_sin_ubicacion_no_revienta_la_solicitud(self):
+        from expediente.models import Expediente
+        from s_exp.models import MotivoSolicitud
+        exp = Expediente.objects.create(
+            numero=198001, creado_por=self.admin, modificado_por=self.admin
+        )
+        r = self._post(
+            "s_exp_crear_solicitud_api",
+            {"expedientes": [exp.id], "motivo_id": MotivoSolicitud.objects.first().id},
+        )
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("Admisión", r.json()["error"])
+
+
+class DobleClicTests(DatosDePrestamoMixin, TransactionTestCase):
+    """Dos peticiones a la vez de verdad, cada una con su conexión.
+
+    SQLite no sabe bloquear filas, así que esta prueba solo corre contra
+    MySQL; en la corrida normal aparece como omitida.
+    """
+
+    serialized_rollback = True
+
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_dos_entregas_simultaneas_solo_procesan_una(self):
+        import json
+        import threading
+        from django.db import connection
+        from django.test import Client
+        from s_exp.models import ExpedienteEstadoLog
+
+        admin = self.crear_admin("zz_doble")
+        p = self.crear_prestamo(admin, "SOL_LISTO_RECOGER", "Activo", n_detalles=5)
+        salida = threading.Barrier(2)
+        codigos = []
+
+        def entregar():
+            try:
+                cliente = Client()
+                cliente.force_login(admin)
+                salida.wait()
+                codigos.append(cliente.post(
+                    reverse("s_exp_marcar_entregado_api"),
+                    json.dumps({"prestamo_id": p.id}),
+                    content_type="application/json",
+                ).status_code)
+            finally:
+                connection.close()
+
+        hilos = [threading.Thread(target=entregar) for _ in range(2)]
+        [h.start() for h in hilos]
+        [h.join() for h in hilos]
+
+        self.assertEqual(sorted(codigos), [200, 404])
+        self.assertEqual(
+            ExpedienteEstadoLog.objects.filter(solicitud=p.solicitud).count(), 5
+        )

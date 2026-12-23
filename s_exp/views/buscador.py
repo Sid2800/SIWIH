@@ -21,6 +21,7 @@ from paciente.models import Paciente
 
 from .comunes import (
     _es_exp_solicitante,
+    _puede_ver_historial_prestamos,
     _fmt_local,
     _resolver_ubicacion_expediente,
 )
@@ -234,8 +235,8 @@ def _estado_del_expediente(d):
 @require_GET
 def historial_prestamos_paciente_api(request, paciente_id):
     """Retorna el historial de préstamos asociados a un paciente."""
-    if not request.user.is_authenticated:
-        return JsonResponse({"error": "No autenticado"}, status=401)
+    if not _puede_ver_historial_prestamos(request.user):
+        return JsonResponse({"error": "Sin permisos"}, status=403)
 
     try:
         from expediente.models import PacienteAsignacion
@@ -298,8 +299,8 @@ def historial_prestamos_paciente_api(request, paciente_id):
 @require_GET
 def historial_prestamos_expediente_api(request, expediente_id):
     """Retorna el historial de préstamos asociados a un expediente."""
-    if not request.user.is_authenticated:
-        return JsonResponse({"error": "No autenticado"}, status=401)
+    if not _puede_ver_historial_prestamos(request.user):
+        return JsonResponse({"error": "Sin permisos"}, status=403)
 
     try:
         # Detalles de solicitud que involucren ese expediente.

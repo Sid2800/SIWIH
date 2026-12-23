@@ -12,6 +12,7 @@ from django.views.decorators.http import require_GET
 
 from django.db.models import Count, Prefetch, Q
 
+from expediente.services.parametros import parametros_tabla
 from s_exp.models import (
     SolicitudPrestamo, SolicitudExpedienteDetalle, ExpedienteEstadoLog,
     EstadoSolicitud, EstadoPrestamo,
@@ -48,9 +49,7 @@ def historial_solicitudes_api(request):
         return JsonResponse({"error": "Sin permisos"}, status=403)
 
     try:
-        draw = int(request.GET.get('draw', 0))
-        start = int(request.GET.get('start', 0))
-        length = int(request.GET.get('length', 25))
+        draw, start, length = parametros_tabla(request, filas=25)
         search_value = request.GET.get('search[value]', '').strip()
         estado_filtro = request.GET.get('estado', '')
 

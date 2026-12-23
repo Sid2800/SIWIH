@@ -9,6 +9,14 @@ from core.utils.utilidades_fechas import formatear_fecha_simple, calcular_edad_t
 from core.mixins import UnidadRolRequiredMixin
 from core.constants  import permisos
 from expediente import forms 
+from expediente.decorators import (
+    exige_editar_pacientes,
+    exige_formulario_ingreso,
+    exige_registro_por_expediente,
+    exige_ver_expedientes,
+)
+from expediente.services.busqueda import expedientes_del_dueno
+from expediente.services.parametros import entero, parametros_tabla
 from django.contrib import messages
 from django.urls import reverse_lazy
 from django.views.generic.edit import  CreateView
@@ -31,7 +39,6 @@ class ExpedienteAddView(UnidadRolRequiredMixin, CreateView):
     def form_invalid(self, form):
         for field, errors in form.errors.items():
             for error in errors:
-                print(self.request, f"{field.capitalize()}: {error}")
                 messages.error(self.request, f"{field.capitalize()}: {error}")
         return super().form_invalid(form)
 
@@ -42,8 +49,10 @@ class ExpedienteAddView(UnidadRolRequiredMixin, CreateView):
         form.fields['estado'].widget.attrs.update({'class': 'formularioCampo-select'})
         return form
 
-class ExpedienteDetailView(DetailView):
+class ExpedienteDetailView(UnidadRolRequiredMixin, DetailView):
     model = Expediente
+    required_roles = permisos.EXPEDIENTE_VISUALIZACION_ROLES
+    required_unidades = permisos.EXPEDIENTE_VISUALIZACION_UNIDADES
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -67,24 +76,33 @@ class ExpedienteDetailView(DetailView):
         return context
 
 #Funcion que sirve la api para Frontend del expedietne libre econtrado
+@exige_editar_pacientes
 def traer_expediente_libre(request):
     usuario_id = request.user.id
     expediente = ExpedienteService.obtener_expediente_libre(usuario_id)
 
-    if expediente:
-        data = {
+    if not expediente:
+        return JsonResponse(
+            {"error": "No se pudo obtener un expediente disponible."}, status=409
+        )
+
+    data = {
         "expediente_numero": expediente.numero if expediente.numero else None,
         "ubicacion": expediente.ubicacion.descripcion if expediente.ubicacion  else "Desconocida",
         "estado": expediente.estado if expediente.estado else "Desconocido"
-        }
+    }
     return JsonResponse(data)
 
 # Este API retorna datos de pacientes aptos para ingresos por número de expediente.
+@exige_formulario_ingreso
 def obtenerPacienteIngresoExpediente(request):
     numero = request.GET.get('numero')
 
     if not numero:
         return JsonResponse({"error": "El parámetro 'numero' es requerido."}, status=400)
+
+    if entero(numero, None) is None:
+        return JsonResponse({"error": "El número de expediente no es válido."}, status=400)
 
     # Buscar paciente con expediente activo por medio del número
     pacienteA = ExpedienteService.obtener_paciente_propietario(numero)
@@ -125,11 +143,15 @@ def obtenerPacienteIngresoExpediente(request):
 
 
 # Este API retorna datos de pacientes aptos para regsitro por número de expediente.
+@exige_registro_por_expediente
 def obtenerPacienteRegistroExpediente(request):
     numero = request.GET.get('numero')
 
     if not numero:
         return JsonResponse({"error": "El parámetro 'numero' es requerido."}, status=400)
+
+    if entero(numero, None) is None:
+        return JsonResponse({"error": "El número de expediente no es válido."}, status=400)
 
     # Buscar paciente con expediente activo por medio del número
     pacienteA = ExpedienteService.obtener_paciente_propietario(numero)
@@ -165,13 +187,12 @@ def obtenerPacienteRegistroExpediente(request):
     })
 
 
+@exige_ver_expedientes
 def listarExpedientesAPI(request):
     # Obtén parámetros de paginación y búsqueda de la solicitud
-    draw = int(request.GET.get('draw', 0))
-    start = int(request.GET.get('start', 0))  # Índice de inicio
-    length = int(request.GET.get('length', 20))  # Número de registros a devolver
+    draw, start, length = parametros_tabla(request, filas=20)
     search_value = request.GET.get('search[value]', '').strip()  # Valor de búsqueda
-    order_column = int(request.GET.get('order[0][column]', 7))  # Índice de columna para ordenar
+    order_column = entero(request.GET.get('order[0][column]'), 7)  # Índice de columna para ordenar
     order_direction = request.GET.get('order[0][dir]', 'desc')  # Dirección de orden
     search_column = request.GET.get('search_column')
     
@@ -255,11 +276,17 @@ def listarExpedientesAPI(request):
                 expediente_qs = expediente_qs.none()
         elif search_column == '1':  # DNI
             dni_limpio = search_value.replace("-", "").strip()
-            expediente_qs = expediente_qs.filter(propietario_dni__iexact=dni_limpio)
-        elif search_column == '2':  # DNI
-            expediente_qs = expediente_qs.filter(propietario_nombres__icontains=search_value)
-        elif search_column == '3':  # DNI
-            expediente_qs = expediente_qs.filter(propietario_apellidos__icontains=search_value)
+            expediente_qs = expediente_qs.filter(
+                pk__in=expedientes_del_dueno("dni", dni_limpio)
+            )
+        elif search_column == '2':  # Nombres
+            expediente_qs = expediente_qs.filter(
+                pk__in=expedientes_del_dueno("nombres", search_value)
+            )
+        elif search_column == '3':  # Apellidos
+            expediente_qs = expediente_qs.filter(
+                pk__in=expedientes_del_dueno("apellidos", search_value)
+            )
 
 
     # Mapear las columnas en el mismo orden que aparecen en el DataTable
@@ -276,7 +303,7 @@ def listarExpedientesAPI(request):
 
 
     # Aplica el ordenamiento antes de la paginación menos a la ultima fila pues son los botones
-    if order_column < len(columns):
+    if 0 <= order_column < len(columns):
         order_column_name = columns[order_column]
         if order_direction == 'asc':
             expediente_qs = expediente_qs.order_by(order_column_name)
@@ -301,6 +328,7 @@ def listarExpedientesAPI(request):
     return JsonResponse(data)
 
 
+@exige_ver_expedientes
 def listarPropietariosExpedienteAPI(request):
     id_expediente = request.GET.get('id_expediente')
 
@@ -308,6 +336,9 @@ def listarPropietariosExpedienteAPI(request):
         return JsonResponse({
             "data": []
         })
+
+    if entero(id_expediente, None) is None:
+        return JsonResponse({"error": "El expediente no es válido."}, status=400)
 
     queryset = PacienteAsignacion.objects.annotate(
         nombre_completo=Concat(

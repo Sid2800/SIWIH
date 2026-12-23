@@ -5,18 +5,21 @@ Parte del paquete s_exp.views (antes views.py monolitico).
 """
 
 
-import json
 
 from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_POST, require_GET
-from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.csrf import csrf_protect
 
 
+from expediente.services.parametros import entero
 from s_exp.models import (
     SolicitudPrestamo, Prestamo, LogHistorico,
     EstadoSolicitud, EstadoPrestamo, TipoAccionLog,
 )
+
+
+from .comunes import _leer_cuerpo
 
 
 from core.utils.utilidades_logging import log_info, log_warning, log_error
@@ -298,7 +301,7 @@ def _proximo_chequeo_seg(prestamos_entregados, prestamos_vencidos):
     return int(min(futuros)) + 1
 
 
-@csrf_exempt
+@csrf_protect
 @require_POST
 def marcar_notificacion_leida_api(request):
     """Marca una notificación de 'Listo para recoger' como leída por el usuario."""
@@ -306,16 +309,16 @@ def marcar_notificacion_leida_api(request):
         return JsonResponse({"error": "No autenticado"}, status=401)
 
     try:
-        import json
-        body = json.loads(request.body)
-        solicitud_id = body.get('solicitud_id')
+        body = _leer_cuerpo(request) or {}
+        solicitud_id = entero(body.get('solicitud_id'))
 
         if not solicitud_id:
             return JsonResponse({"error": "Falta ID de solicitud"}, status=400)
 
         solicitud = SolicitudPrestamo.objects.get(id=solicitud_id, usuario=request.user)
         solicitud.notificado_listo = True
-        solicitud.save()
+        # Solo su campo: guardar la fila entera pisaría un cambio de estado simultáneo.
+        solicitud.save(update_fields=['notificado_listo'])
 
         return JsonResponse({"success": True})
 
@@ -326,7 +329,7 @@ def marcar_notificacion_leida_api(request):
         return JsonResponse({"error": "Error interno"}, status=500)
 
 
-@csrf_exempt
+@csrf_protect
 @require_POST
 def marcar_recuperacion_leida_api(request):
     """
@@ -339,10 +342,9 @@ def marcar_recuperacion_leida_api(request):
         return JsonResponse({"error": "No autenticado"}, status=401)
 
     try:
-        import json
         from s_exp.models import SolicitudExpedienteDetalle
-        body = json.loads(request.body)
-        detalle_id = body.get('detalle_id')
+        body = _leer_cuerpo(request) or {}
+        detalle_id = entero(body.get('detalle_id'))
 
         if not detalle_id:
             return JsonResponse({"error": "Falta ID de detalle"}, status=400)
@@ -362,7 +364,7 @@ def marcar_recuperacion_leida_api(request):
         return JsonResponse({"error": "Error interno"}, status=500)
 
 
-@csrf_exempt
+@csrf_protect
 @require_POST
 def marcar_vencimiento_leido_api(request):
     """Marca una alerta de vencimiento como aceptada temporalmente (5 min)."""
@@ -370,16 +372,15 @@ def marcar_vencimiento_leido_api(request):
         return JsonResponse({"error": "No autenticado"}, status=401)
 
     try:
-        import json
-        body = json.loads(request.body)
-        prestamo_id = body.get('prestamo_id')
+        body = _leer_cuerpo(request) or {}
+        prestamo_id = entero(body.get('prestamo_id'))
 
         if not prestamo_id:
             return JsonResponse({"error": "Falta ID de préstamo"}, status=400)
 
         prestamo = Prestamo.objects.get(id=prestamo_id, solicitud__usuario=request.user)
         prestamo.alerta_vencimiento_leida_at = timezone.now()
-        prestamo.save()
+        prestamo.save(update_fields=['alerta_vencimiento_leida_at'])
 
         return JsonResponse({"success": True})
 

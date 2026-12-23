@@ -209,7 +209,7 @@ function renderSolicitudes(data, filtro = '', meta = {}) {
             'sol_en_devolucion': '#8b5cf6'
         };
 
-        const sanitize = (txt) => (txt || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        const sanitize = sexpEsc;
         // Estados en los que ya hay un préstamo activo y aplica el AMARILLO de "pendiente"
         const enPrestamo = ['SOL_LISTO_RECOGER', 'SOL_EN_PRESTAMO', 'SOL_EN_DEVOLUCION', 'SOL_INCOMPLETA'].includes(s.estado_flujo);
         const exps = s.expedientes.map(e => {
@@ -279,15 +279,15 @@ function renderSolicitudes(data, filtro = '', meta = {}) {
             <div class="sexp-sol-header" onclick="toggleCard(this)">
                 <h3><i class="bi bi-file-text"></i> Solicitud #${s.id}</h3>
                 <div style="display:flex; align-items:center; gap:0.8rem;">
-                    <span class="sexp-sol-badge" style="${badgeEstilo}padding:0.25rem 0.8rem;border-radius:20px;font-size:1.2rem;font-weight:700;">${s.estado_flujo_nombre}</span>
+                    <span class="sexp-sol-badge" style="${badgeEstilo}padding:0.25rem 0.8rem;border-radius:20px;font-size:1.2rem;font-weight:700;">${sexpEsc(s.estado_flujo_nombre)}</span>
                     <i class="bi bi-chevron-down sexp-card-toggle"></i>
                 </div>
             </div>
             <div class="sexp-card-body">
                 <div class="sexp-sol-info">
                     <div><label>Fecha</label>${s.fecha_creacion}</div>
-                    <div><label>Motivo</label>${s.motivo}</div>
-                    <div><label>Área</label>${s.area_destino || '-'}</div>
+                    <div><label>Motivo</label>${sexpEsc(s.motivo)}</div>
+                    <div><label>Área</label>${sexpEsc(s.area_destino) || '-'}</div>
                     <div><label>Expedientes</label>${s.cant_expedientes}</div>
                 </div>
                 <div class="sexp-sol-exps">${exps}</div>`;
@@ -296,7 +296,7 @@ function renderSolicitudes(data, filtro = '', meta = {}) {
         if (s.prestamo) {
             const p = s.prestamo;
             if (p.motivo_rechazo) {
-                html += `<div class="sexp-sol-rechazo"><i class="bi bi-x-circle" style="color:var(--negro);"></i> <strong>Motivo de rechazo:</strong> ${p.motivo_rechazo}</div>`;
+                html += `<div class="sexp-sol-rechazo"><i class="bi bi-x-circle" style="color:var(--negro);"></i> <strong>Motivo de rechazo:</strong> ${sexpEsc(p.motivo_rechazo)}</div>`;
             }
             if (p.estado === 'Entregado' || p.estado === 'Vencido' || p.estado === 'DevolucionParcial') {
                 // Timer
@@ -334,7 +334,7 @@ function renderSolicitudes(data, filtro = '', meta = {}) {
                 }
             }
             if (p.comentarios) {
-                html += `<div style="margin-top:0.5rem;font-size:1.3rem;opacity:0.7;"><i class="bi bi-chat-text"></i> ${p.comentarios}</div>`;
+                html += `<div style="margin-top:0.5rem;font-size:1.3rem;opacity:0.7;"><i class="bi bi-chat-text"></i> ${sexpEsc(p.comentarios)}</div>`;
             }
         }
 
@@ -442,10 +442,10 @@ function devolucionParcial(solicitudId) {
     if (!exps.length) { toastr.info('No hay expedientes pendientes por devolver.'); return; }
 
     const cards = exps.map(e => {
-        const ident = e.paciente_identidad || 'S/ID';
-        const nom = e.paciente_nombre || 'N/A';
+        const ident = sexpEsc(e.paciente_identidad || 'S/ID');
+        const nom = sexpEsc(e.paciente_nombre || 'N/A');
         // Texto para el buscador local (identidad, número y nombre).
-        const buscar = `${ident} ${e.numero} ${nom}`.toLowerCase().replace(/"/g, '&quot;');
+        const buscar = `${ident} ${e.numero} ${nom}`.toLowerCase();
         // Arranca en "No devolver" -> tarjeta amarilla.
         return `
             <div class="sexp-devparcial-card sexp-devparcial-card--no" id="devp-card-${e.detalle_id}" data-buscar="${buscar}">

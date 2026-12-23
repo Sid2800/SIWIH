@@ -6,12 +6,15 @@ Parte del paquete s_exp.views (antes views.py monolitico).
 
 
 
+import json
+
+from django.db import transaction
 from django.utils import timezone
 
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.shortcuts import redirect
 
-from s_exp.models import LogHistorico
+from s_exp.models import LogHistorico, SolicitudPrestamo
 from usuario.models import PerfilUnidad
 
 
@@ -49,6 +52,53 @@ def _fmt_local(dt, formato="%d/%m/%Y %H:%M"):
     if timezone.is_aware(dt):
         dt = timezone.localtime(dt)
     return dt.strftime(formato).strip()
+
+
+# ============================================
+# UTILIDAD: Lectura de peticiones y bloqueo
+# ============================================
+def _leer_cuerpo(request):
+    """El JSON de la petición como diccionario, o None si no lo es."""
+    try:
+        cuerpo = json.loads(request.body)
+    except ValueError:
+        return None
+    return cuerpo if isinstance(cuerpo, dict) else None
+
+
+def _texto(valor):
+    """Texto sin espacios alrededor; vacío si no llegó texto."""
+    return valor.strip() if isinstance(valor, str) else ''
+
+
+def _lista_de_ids(valores):
+    """Los ids sin repetir y en orden, o None si alguno no es un número."""
+    if not isinstance(valores, list):
+        return None
+    try:
+        return sorted({int(v) for v in valores})
+    except (TypeError, ValueError):
+        return None
+
+
+def _bloquear_solicitud(solicitud_id, **condiciones):
+    """
+    Lee la solicitud y la reserva hasta que termine la transacción.
+
+    Sin este bloqueo, dos clics (o dos administradores) leían la solicitud en
+    el mismo estado y la procesaban dos veces. Con él, la segunda petición
+    espera y, al leer el estado ya cambiado, recibe DoesNotExist.
+
+    Toda acción que cambie una solicitud o su préstamo empieza por aquí, y
+    siempre antes de tocar el préstamo: con un orden único no se traban entre sí.
+    """
+    try:
+        solicitud_id = int(solicitud_id)
+    except (TypeError, ValueError):
+        raise SolicitudPrestamo.DoesNotExist
+    return SolicitudPrestamo.objects.select_for_update().get(
+        id=solicitud_id, **condiciones
+    )
 
 
 # ============================================
@@ -171,6 +221,17 @@ def _es_exp_solicitante(user):
     
     return verificar_permisos_usuario(user, S_EXP_SOLICITANTE_ROLES, S_EXP_SOLICITANTE_UNIDADES)
     
+
+
+def _puede_ver_historial_prestamos(user):
+    """
+    True para quien ve la pestaña "Historial de Préstamos" (la misma regla con
+    que la ficha decide mostrarla) y para quien usa el módulo de préstamos.
+    """
+    from core.services.usuario_service import UsuarioService
+
+    tabs, _ = UsuarioService.obtener_tabs_usuario(user)
+    return tabs["prestamos"] or _es_exp_solicitante(user)
 
 
 def _get_unidad_usuario(user):
@@ -364,7 +425,9 @@ def _set_localizacion_por_solicitud(expediente, solicitud, usuario_admin, ubicac
         if ubicacion_obj is not None:
             expediente.ubicacion = ubicacion_obj
             campos.append('ubicacion')
-        expediente.save(update_fields=campos)
+        # Punto de retorno propio: si falla, no arrastra la entrega completa.
+        with transaction.atomic():
+            expediente.save(update_fields=campos)
         return nombre_ubicacion
     except Exception as e:
         log_warning(f"No se pudo actualizar ubicacion del expediente #{expediente.numero}: {e}", app=LogApp.S_EXP)
@@ -397,7 +460,9 @@ def _set_ubicacion_admision(expediente, usuario_admin, ubicacion_obj=None):
         if ubicacion_obj is not None:
             expediente.ubicacion = ubicacion_obj
             campos.append('ubicacion')
-        expediente.save(update_fields=campos)
+        # Punto de retorno propio: si falla, no arrastra la devolución completa.
+        with transaction.atomic():
+            expediente.save(update_fields=campos)
     except Exception as e:
         log_warning(f"No se pudo regresar a ADMISION el expediente #{expediente.numero}: {e}", app=LogApp.S_EXP)
 

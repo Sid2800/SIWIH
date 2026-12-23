@@ -548,4 +548,4 @@ def exportar_reporte_pdf(request):
 
     except Exception as e:
         log_error(f"Error en exportar_reporte_pdf: {e}", app=LogApp.S_EXP)
-        return JsonResponse({"error": f"Error al generar PDF: {str(e)}"}, status=500)
+        return JsonResponse({"error": "No se pudo generar el PDF"}, status=500)

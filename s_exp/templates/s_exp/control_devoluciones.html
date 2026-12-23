@@ -137,7 +137,7 @@ function renderDevoluciones(data) {
             ? 'background:rgba(239,68,68,0.2);color:var(--negro);' 
             : (p.estado === 'DevolucionParcial' ? 'background:rgba(249,115,22,0.2);color:var(--negro);' : 'background:rgba(34,197,94,0.2);color:var(--negro);');
         
-        const detallesJSON = encodeURIComponent(JSON.stringify(p.detalles_expedientes));
+        const detallesJSON = encodeURIComponent(JSON.stringify(p.detalles_expedientes)).replace(/'/g, '%27');
 
         // Render de tags coloreados según estado de devolución de cada expediente
         const tagsHtml = p.detalles_expedientes.map(d => {
@@ -164,7 +164,7 @@ function renderDevoluciones(data) {
             </div>
             <div class="sexp-card-body">
                 <div class="sexp-dev-info">
-                    <div><span>Usuario:</span> ${p.usuario_nombre}</div>
+                    <div><span>Usuario:</span> ${sexpEsc(p.usuario_nombre)}</div>
                     <div><span>Total Solic.:</span> ${p.cant_expedientes}</div>
                     <div><span>Devueltos:</span> ${p.cant_devueltos}</div>
                 </div>
@@ -202,8 +202,8 @@ function abrirModalAuditoria(prestamoId, detallesEncoded) {
     });
 
     const tarjetasHtml = detalles.map(d => {
-        const ident = d.paciente_identidad || 'S/ID';
-        const nom = d.paciente_nombre || 'N/A';
+        const ident = sexpEsc(d.paciente_identidad) || 'S/ID';
+        const nom = sexpEsc(d.paciente_nombre) || 'N/A';
         const estado = d.estado_devolucion || 'pendiente';
         const yaProcesado = (estado === 'devuelto' || estado === 'perdido');
         // Comentario precargado: el del admin si ya existe; si no, y el usuario
@@ -212,7 +212,7 @@ function abrirModalAuditoria(prestamoId, detallesEncoded) {
         if (!comentarioBase && d.usuario_solicita_devolver === false) {
             comentarioBase = d.comentario_usuario_devolucion || 'Todavía en uso';
         }
-        const comentarioPrev = comentarioBase.replace(/"/g, '&quot;');
+        const comentarioPrev = sexpEsc(comentarioBase);
 
         // Estado pre-seleccionado y clase de la tarjeta.
         // Para los PENDIENTES se precarga según lo que el usuario decidió al

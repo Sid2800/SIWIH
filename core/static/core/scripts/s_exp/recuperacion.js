@@ -87,7 +87,7 @@ function visibles(lista, selectorInput) {
  * colores propios.
  */
 function itemHtml(e, marcado) {
-    const sanitize = (t) => (t || '').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    const sanitize = sexpEsc;
     const entrega = e.fecha_entrega || 'Sin entregar';
     const tip = [
         `Solicitud #${e.solicitud_id} — Exp #${e.numero} — ${sanitize(e.paciente_nombre)}`,

@@ -23,8 +23,6 @@ Permisos: exclusivo de Admisión (puede_recuperar_expedientes), no de cualquier
 admin del módulo.
 """
 
-import json
-
 from django.db import transaction
 from django.http import JsonResponse
 from django.utils import timezone
@@ -32,12 +30,15 @@ from django.views.decorators.http import require_POST, require_GET
 from django.views.decorators.csrf import csrf_protect
 
 from s_exp.models import (
-    SolicitudExpedienteDetalle, ExpedienteEstadoLog,
+    SolicitudExpedienteDetalle, SolicitudPrestamo, Prestamo, ExpedienteEstadoLog,
     EstadoSolicitud, EstadoExpedienteFisico, EstadoPrestamo,
 )
 from s_exp.services.permisos import puede_recuperar_expedientes
 
-from .comunes import _fmt_local, _registrar_log, _set_ubicacion_admision
+from .comunes import (
+    _fmt_local, _leer_cuerpo, _lista_de_ids, _registrar_log,
+    _set_ubicacion_admision, _texto,
+)
 
 from core.utils.utilidades_logging import log_info, log_warning, log_error
 from core.constants.domain_constants import LogApp
@@ -156,47 +157,59 @@ def recuperar_expedientes_api(request):
     if not puede_recuperar_expedientes(request.user):
         return JsonResponse({"error": "Sin permisos"}, status=403)
 
-    try:
-        body = json.loads(request.body)
-    except json.JSONDecodeError:
+    body = _leer_cuerpo(request)
+    if body is None:
         return JsonResponse({"error": "Datos inválidos"}, status=400)
 
-    detalle_ids = body.get('detalle_ids') or []
-    observaciones = (body.get('observaciones') or '').strip()
+    detalle_ids = _lista_de_ids(body.get('detalle_ids') or [])
+    observaciones = _texto(body.get('observaciones'))
+
+    if detalle_ids is None:
+        return JsonResponse({"error": "Expedientes no válidos"}, status=400)
 
     if not detalle_ids:
         return JsonResponse({"error": "Seleccione al menos un expediente"}, status=400)
 
     try:
-        detalles = list(
-            SolicitudExpedienteDetalle.objects.select_related(
-                'solicitud', 'expediente_prestamo__expediente'
-            ).filter(
-                id__in=detalle_ids,
-                # Mismas condiciones que el listado: se revalida en el POST para
-                # que no se pueda recuperar algo que ya no está entregado.
-                **_filtros_recuperable()
-            )
-        )
-        if not detalles:
-            return JsonResponse(
-                {"error": "Los expedientes seleccionados ya no están disponibles para recuperar"},
-                status=400
-            )
-
-        # Ubicación ADMISION: se resuelve UNA vez fuera del loop (no cambia).
-        from expediente.services.ubicaciones import CatalogoUbicaciones
-        ubicacion_admision = None
-        try:
-            ubicacion_admision = CatalogoUbicaciones.ubicacion_admision()
-        except Exception as _e:
-            log_warning(f"No se pudo resolver ubicacion ADMISION: {_e}", app=LogApp.S_EXP)
-
-        ahora = timezone.now()
-        id_disponible = EstadoExpedienteFisico.id_de('EXP_DISPONIBLE')
-        solicitudes_tocadas = set()
-
         with transaction.atomic():
+            # Se reservan las solicitudes afectadas antes de leer sus expedientes:
+            # así no se cruza con una devolución que se esté procesando ahora.
+            list(
+                SolicitudPrestamo.objects.select_for_update().filter(
+                    id__in=SolicitudExpedienteDetalle.objects.filter(
+                        id__in=detalle_ids
+                    ).values('solicitud_id')
+                ).order_by('id')
+            )
+            detalles = list(
+                SolicitudExpedienteDetalle.objects.select_related(
+                    'solicitud', 'expediente_prestamo__expediente'
+                ).filter(
+                    id__in=detalle_ids,
+                    # Mismas condiciones que el listado: se revalida en el POST para
+                    # que no se pueda recuperar algo que ya no está entregado.
+                    **_filtros_recuperable()
+                )
+            )
+            if not detalles:
+                return JsonResponse(
+                    {"error": "Los expedientes seleccionados ya no están disponibles para recuperar"},
+                    status=400
+                )
+
+            # Ubicación ADMISION: se resuelve UNA vez fuera del loop (no cambia).
+            from expediente.services.ubicaciones import CatalogoUbicaciones
+            ubicacion_admision = None
+            try:
+                with transaction.atomic():
+                    ubicacion_admision = CatalogoUbicaciones.ubicacion_admision()
+            except Exception as _e:
+                log_warning(f"No se pudo resolver ubicacion ADMISION: {_e}", app=LogApp.S_EXP)
+
+            ahora = timezone.now()
+            id_disponible = EstadoExpedienteFisico.id_de('EXP_DISPONIBLE')
+            solicitudes_tocadas = set()
+
             for d in detalles:
                 ep = d.expediente_prestamo
                 estado_ant = ep.estado
@@ -236,7 +249,6 @@ def recuperar_expedientes_api(request):
             #    demás continúan prestados.
             finalizadas = []
             for sol_id in solicitudes_tocadas:
-                from s_exp.models import SolicitudPrestamo
                 solicitud = SolicitudPrestamo.objects.get(id=sol_id)
                 quedan = solicitud.detalles.filter(aprobado=True, devuelto=False).count()
                 if quedan == 0:
@@ -247,7 +259,7 @@ def recuperar_expedientes_api(request):
                         p.estado_id = EstadoPrestamo.id_de('Cerrado')
                         p.fecha_devolucion_real = ahora
                         p.save()
-                    except Exception:
+                    except Prestamo.DoesNotExist:
                         pass
                     finalizadas.append(sol_id)
 
@@ -261,7 +273,6 @@ def recuperar_expedientes_api(request):
 
         # El apunte solo apunta a una solicitud, pero la recuperacion puede
         # tocar las de varias personas: cada una tiene que enterarse.
-        from s_exp.models import SolicitudPrestamo
         from s_exp.signals import avisar_usuarios
         avisar_usuarios(
             SolicitudPrestamo.objects.filter(id__in=solicitudes_tocadas)

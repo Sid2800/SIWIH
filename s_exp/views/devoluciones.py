@@ -5,8 +5,6 @@ Parte del paquete s_exp.views (antes views.py monolitico).
 """
 
 
-import json
-
 from django.db import transaction
 from django.db.models import Prefetch
 from django.http import JsonResponse
@@ -15,13 +13,18 @@ from django.views.decorators.http import require_POST, require_GET
 from django.views.decorators.csrf import csrf_protect
 
 
+from expediente.services.parametros import entero
 from s_exp.models import SolicitudPrestamo, SolicitudExpedienteDetalle, Prestamo, Devolucion, ExpedienteEstadoLog
 
 
 from .comunes import (
+    _bloquear_solicitud,
     _es_exp_admin,
+    _leer_cuerpo,
+    _lista_de_ids,
     _registrar_log,
     _set_ubicacion_admision,
+    _texto,
 )
 
 
@@ -166,22 +169,23 @@ def solicitar_devolucion_api(request):
     if not request.user.is_authenticated:
          return JsonResponse({"error": "No autenticado"}, status=401)
 
-    from django.db import transaction
+    body = _leer_cuerpo(request)
+    if body is None:
+        return JsonResponse({"error": "Datos inválidos"}, status=400)
+
+    solicitud_id = body.get('solicitud_id')
+    tipo = (_texto(body.get('tipo')) or 'completa').lower()
+    decisiones = body.get('decisiones') or []
 
     try:
-        body = json.loads(request.body)
-        solicitud_id = body.get('solicitud_id')
-        tipo = (body.get('tipo') or 'completa').lower()
-        decisiones = body.get('decisiones', []) or []
-
-        # El usuario puede devolver si está en préstamo o si fue incompleta (quedan pendientes)
-        solicitud = SolicitudPrestamo.objects.get(
-            id=solicitud_id,
-            usuario=request.user,
-            estado_flujo_id__in=EstadoSolicitud.ids_de(['SOL_EN_PRESTAMO', 'SOL_INCOMPLETA'])
-        )
-
         with transaction.atomic():
+            # El usuario puede devolver si está en préstamo o si fue incompleta (quedan pendientes)
+            solicitud = _bloquear_solicitud(
+                solicitud_id,
+                usuario=request.user,
+                estado_flujo_id__in=EstadoSolicitud.ids_de(['SOL_EN_PRESTAMO', 'SOL_INCOMPLETA'])
+            )
+
             if tipo == 'parcial':
                 # Mapa detalle_id -> decisión, restringido a detalles de ESTA
                 # solicitud que sigan aprobados y sin devolver (lo demás se ignora).
@@ -204,7 +208,7 @@ def solicitar_devolucion_api(request):
                         d.comentario_usuario_devolucion = None
                     else:
                         d.comentario_usuario_devolucion = (
-                            (dec.get('comentario') or '').strip() or COMENTARIO_TODAVIA_EN_USO
+                            _texto(dec.get('comentario')) or COMENTARIO_TODAVIA_EN_USO
                         )
                 if pendientes:
                     SolicitudExpedienteDetalle.objects.bulk_update(
@@ -242,27 +246,38 @@ def procesar_devolucion_api(request):
     if not _es_exp_admin(request.user):
         return JsonResponse({"error": "Sin permisos"}, status=403)
 
+    body = _leer_cuerpo(request)
+    if body is None:
+        return JsonResponse({"error": "Datos inválidos"}, status=400)
+
+    prestamo_id = entero(body.get('prestamo_id'))
+    detalles_recibidos = _lista_de_ids(body.get('detalles_recibidos') or [])
+    detalles_perdidos = _lista_de_ids(body.get('detalles_perdidos') or [])
+    detalles_no_recibidos = _lista_de_ids(body.get('detalles_no_recibidos') or [])
+    if None in (detalles_recibidos, detalles_perdidos, detalles_no_recibidos):
+        return JsonResponse({"error": "Expedientes no válidos"}, status=400)
+
     try:
-        body = json.loads(request.body)
-        prestamo_id = body.get('prestamo_id')
-        detalles_recibidos = body.get('detalles_recibidos', [])
-        detalles_perdidos = body.get('detalles_perdidos', [])
-        detalles_no_recibidos = body.get('detalles_no_recibidos', [])
         # Comentarios por expediente: { detalle_id: "comentario" }
-        comentarios_por_detalle = body.get('comentarios_por_detalle', {}) or {}
-        notas = body.get('notas', '')
+        comentarios_por_detalle = body.get('comentarios_por_detalle')
+        if not isinstance(comentarios_por_detalle, dict):
+            comentarios_por_detalle = {}
+        notas = _texto(body.get('notas'))
 
         def _comentario(det_id):
             v = comentarios_por_detalle.get(str(det_id)) or comentarios_por_detalle.get(det_id)
-            return (v or '').strip() or None
+            return _texto(v) or None
 
         # Todo o nada. Antes, un fallo a mitad (la base, un expediente sin
         # préstamo, lo que sea) dejaba unos expedientes marcados como devueltos
         # y la solicitud, el préstamo y el registro de devolución sin cerrar.
         # select_for_update evita que dos admins auditen el mismo préstamo a la vez.
         with transaction.atomic():
+            # Primero la solicitud y luego el préstamo, como en la entrega.
+            solicitud = _bloquear_solicitud(
+                Prestamo.objects.values_list('solicitud_id', flat=True).get(id=prestamo_id)
+            )
             prestamo = Prestamo.objects.select_for_update().get(id=prestamo_id)
-            solicitud = prestamo.solicitud
 
             # 1. Procesar los que llegaron (Disponibles)
             esta_vencido = prestamo.esta_vencido
@@ -406,6 +421,8 @@ def procesar_devolucion_api(request):
 
         return JsonResponse({"success": True, "estado": EstadoSolicitud.codigo_de(solicitud.estado_flujo_id)})
 
+    except (Prestamo.DoesNotExist, SolicitudExpedienteDetalle.DoesNotExist):
+        return JsonResponse({"error": "Préstamo o expediente no encontrado"}, status=404)
     except Exception as e:
         log_error(f"Error en procesar_devolucion_api: {e}", app=LogApp.S_EXP)
         return JsonResponse({"error": "Error interno del servidor"}, status=500)

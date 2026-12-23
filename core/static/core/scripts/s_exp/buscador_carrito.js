@@ -245,7 +245,7 @@ function cargarMotivos() {
             const select = $('#solicitud-motivo');
             select.html('<option value="">-- Seleccione motivo --</option>');
             resp.data.forEach(function (m) {
-                select.append(`<option value="${m.id}">${m.nombre}</option>`);
+                select.append(`<option value="${m.id}">${sexpEsc(m.nombre)}</option>`);
             });
         },
         error: function () {
@@ -330,7 +330,7 @@ function renderResultados(data) {
         // Botón agregar
         let botonHtml = '';
         if (disponible && !enCarrito) {
-            const dataItem = JSON.stringify(item).replace(/"/g, '&quot;');
+            const dataItem = sexpEsc(JSON.stringify(item));
             botonHtml = `<button type="button" class="sexp-add-btn" data-item="${dataItem}" data-exp-id="${item.expediente_id}" onclick="agregarAlCarrito(JSON.parse(this.getAttribute('data-item')))">
                 <i class="bi bi-plus-circle"></i> Agregar
             </button>`;
@@ -341,8 +341,8 @@ function renderResultados(data) {
         }
 
         // Display: "Identidad - Nombre" como título principal
-        const identidad = item.paciente_dni || 'Sin identidad';
-        const nombre = item.paciente_nombre || 'Sin paciente asignado';
+        const identidad = sexpEsc(item.paciente_dni) || 'Sin identidad';
+        const nombre = sexpEsc(item.paciente_nombre) || 'Sin paciente asignado';
 
         html += `
         <div class="sexp-resultado sexp-resultado--card" data-exp-id="${item.expediente_id}">
@@ -357,7 +357,7 @@ function renderResultados(data) {
                     <i class="bi bi-folder2"></i> Expediente #${item.numero_expediente}
                 </p>
                 <p class="sexp-resultado-ubic">
-                    <i class="bi bi-geo-alt"></i> ${item.ubicacion_fisica || 'Archivo Central'}
+                    <i class="bi bi-geo-alt"></i> ${sexpEsc(item.ubicacion_fisica) || 'Archivo Central'}
                 </p>
             </div>
             <div class="sexp-resultado-acciones">
@@ -388,7 +388,7 @@ function agregarAlCarrito(item) {
         );
     }
 
-    toastr.success(`Expediente agregado: ${item.paciente_dni || ''} - ${item.paciente_nombre || ''}`);
+    toastr.success(`Expediente agregado: ${sexpEsc(item.paciente_dni)} - ${sexpEsc(item.paciente_nombre)}`);
 
     document.getElementById('busqueda-input').inputmask.setValue('');
     document.getElementById('busqueda-input').focus();
@@ -425,8 +425,8 @@ function renderCarrito() {
 
     let html = '';
     carrito.forEach(function (item) {
-        const identidad = item.paciente_dni || 'Sin ID';
-        const nombre = item.paciente_nombre || 'N/A';
+        const identidad = sexpEsc(item.paciente_dni) || 'Sin ID';
+        const nombre = sexpEsc(item.paciente_nombre) || 'N/A';
         html += `
         <div class="sexp-carrito-item">
             <div class="sexp-carrito-item-info">

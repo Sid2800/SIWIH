@@ -51,10 +51,10 @@ function initTabla() {
                 data: null,
                 responsivePriority: 2,
                 render: function (data) {
-                    return `<div><strong>${data.usuario_nombre}</strong><br><small class="sexp-opacity-6">${data.usuario}</small></div>`;
+                    return `<div><strong>${sexpEsc(data.usuario_nombre)}</strong><br><small class="sexp-opacity-6">${sexpEsc(data.usuario)}</small></div>`;
                 }
             },
-            { data: 'area_destino' },
+            { data: 'area_destino', render: sexpEsc },
             {
                 data: 'expedientes',
                 render: function (data) {
@@ -64,7 +64,7 @@ function initTabla() {
                     // por si llegara un número suelto.
                     return (data || []).map(e => {
                         if (typeof e !== 'object') return `<span class="sexp-exp-tag">#${e}</span>`;
-                        const sanitize = (t) => (t || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+                        const sanitize = sexpEsc;
                         let cls = 'sexp-exp-tag';
                         let title = '';
                         let estadoTag = 'normal';

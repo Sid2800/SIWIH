@@ -235,7 +235,7 @@ function renderKPIs(r) {
 function renderAreas(data) {
     let html = '';
     (data || []).forEach(function (a) {
-        html += `<tr><td>${a.area_destino || 'Sin especificar'}</td><td><strong>${a.total}</strong></td><td><strong>${a.expedientes}</strong></td></tr>`;
+        html += `<tr><td>${escaparHtml(a.area_destino) || 'Sin especificar'}</td><td><strong>${a.total}</strong></td><td><strong>${a.expedientes}</strong></td></tr>`;
     });
     $('#tbody-areas').html(html || '<tr><td colspan="3" style="opacity:0.5;">Sin datos</td></tr>');
 }
@@ -243,7 +243,7 @@ function renderAreas(data) {
 function renderMotivos(data) {
     let html = '';
     (data || []).forEach(function (m) {
-        html += `<tr><td>${m.nombre || 'Sin especificar'}</td><td><strong>${m.total}</strong></td><td><strong>${m.expedientes}</strong></td></tr>`;
+        html += `<tr><td>${escaparHtml(m.nombre) || 'Sin especificar'}</td><td><strong>${m.total}</strong></td><td><strong>${m.expedientes}</strong></td></tr>`;
     });
     $('#tbody-motivos').html(html || '<tr><td colspan="3" style="opacity:0.5;">Sin datos</td></tr>');
 }
@@ -261,7 +261,7 @@ function renderUsuariosTop(data) {
     let html = '';
     (data || []).forEach(function (u, i) {
         const medal = i < 3 ? ['🥇', '🥈', '🥉'][i] + ' ' : '';
-        html += `<tr><td>${medal}${u.nombre} <small style="opacity:0.5">(${u.username})</small></td><td><strong>${u.total}</strong></td></tr>`;
+        html += `<tr><td>${medal}${escaparHtml(u.nombre)} <small style="opacity:0.5">(${escaparHtml(u.username)})</small></td><td><strong>${u.total}</strong></td></tr>`;
     });
     $('#tbody-usuarios-top').html(html || '<tr><td colspan="2" style="opacity:0.5;">Sin datos</td></tr>');
 }

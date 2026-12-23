@@ -1,4 +1,21 @@
 /**
+ * Convierte un texto en inofensivo antes de ponerlo dentro de HTML.
+ *
+ * Todo lo que alguien escribió (nombres, motivos, comentarios) pasa por aquí:
+ * sin esto, un comentario con etiquetas se ejecutaría en la pantalla de quien
+ * lo lea. Sirve igual para el contenido y para los atributos.
+ */
+function sexpEsc(valor) {
+    if (valor === null || valor === undefined) return '';
+    return String(valor)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+/**
  * expediente_info.js — Popup con la información de un expediente (s_exp).
  *
  * Se carga globalmente (base.html), igual que realtime.js, para que cualquier
@@ -22,7 +39,7 @@
  */
 function mostrarInfoExpediente(info) {
     if (!info) return;
-    const num = info.numero || '—';
+    const num = sexpEsc(info.numero) || '—';
     const estado = info.estado || 'normal';
 
     const labelEstado = {
@@ -45,25 +62,25 @@ function mostrarInfoExpediente(info) {
     let filas = fila('Expediente:', `<strong>#${num}</strong>`)
               + fila('Estado:', labelEstado[estado] || labelEstado.normal);
 
-    if (info.paciente_identidad) filas += fila('Identidad:', info.paciente_identidad);
-    if (info.paciente_nombre) filas += fila('Paciente:', info.paciente_nombre);
+    if (info.paciente_identidad) filas += fila('Identidad:', sexpEsc(info.paciente_identidad));
+    if (info.paciente_nombre) filas += fila('Paciente:', sexpEsc(info.paciente_nombre));
 
     // ---- Trazabilidad de horas ----
     // Son POR expediente: con préstamos pendientes y devoluciones parciales
     // cada uno puede tener su propia fecha. Se pintan solo si la pantalla las
     // envía (la clave existe), usando un texto claro cuando aún no ocurren.
     const sinDato = (t) => `<span class="sexp-opacity-5">${t}</span>`;
-    if (info.fecha_solicitud) filas += fila('Solicitado:', info.fecha_solicitud);
+    if (info.fecha_solicitud) filas += fila('Solicitado:', sexpEsc(info.fecha_solicitud));
     if ('fecha_entrega' in info) {
-        filas += fila('Recibido (entrega):', info.fecha_entrega || sinDato('Sin entregar'));
+        filas += fila('Recibido (entrega):', sexpEsc(info.fecha_entrega) || sinDato('Sin entregar'));
     }
     if ('fecha_devolucion' in info) {
-        filas += fila('Devuelto:', info.fecha_devolucion || sinDato('Sin devolver'));
+        filas += fila('Devuelto:', sexpEsc(info.fecha_devolucion) || sinDato('Sin devolver'));
     }
 
-    if (info.motivo_rechazo) filas += fila('Motivo:', info.motivo_rechazo);
-    if (info.comentario_pendiente) filas += fila('Pendiente:', info.comentario_pendiente);
-    if (info.comentario_devolucion) filas += fila('Comentario:', info.comentario_devolucion);
+    if (info.motivo_rechazo) filas += fila('Motivo:', sexpEsc(info.motivo_rechazo));
+    if (info.comentario_pendiente) filas += fila('Pendiente:', sexpEsc(info.comentario_pendiente));
+    if (info.comentario_devolucion) filas += fila('Comentario:', sexpEsc(info.comentario_devolucion));
 
     Swal.fire({
         title: `Expediente #${num}`,

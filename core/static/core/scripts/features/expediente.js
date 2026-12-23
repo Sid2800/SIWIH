@@ -42,6 +42,7 @@ $(document).ready(function () {
     const propietariosColumnas = [
         {
             data: "paciente__dni",
+            render: $.fn.dataTable.render.text(),
             responsivePriority: 1,
         },
         {
@@ -62,6 +63,7 @@ $(document).ready(function () {
     
         {
             data: "nombre_completo",
+            render: $.fn.dataTable.render.text(),
             responsivePriority: 2
         },
         {
@@ -180,7 +182,7 @@ $(document).ready(function () {
                         badges += '<span style="background:rgba(34,197,94,0.2);color:var(--negro);padding:0.3rem 0.8rem;border-radius:20px;font-size:1.3rem;font-weight:600;"><i class="bi bi-check-circle"></i> Sin préstamos activos</span>';
                     }
                     if (response.ubicacion_actual) {
-                        badges += ' <span style="background:rgba(59,130,246,0.18);color:var(--negro);padding:0.3rem 0.8rem;border-radius:20px;font-size:1.3rem;font-weight:600;margin-left:0.4rem;"><i class="bi bi-geo-alt"></i> Ubicación actual: ' + response.ubicacion_actual + '</span>';
+                        badges += ' <span style="background:rgba(59,130,246,0.18);color:var(--negro);padding:0.3rem 0.8rem;border-radius:20px;font-size:1.3rem;font-weight:600;margin-left:0.4rem;"><i class="bi bi-geo-alt"></i> Ubicación actual: ' + sexpEsc(response.ubicacion_actual) + '</span>';
                     }
                     badgeContainer.innerHTML = badges;
                 }
@@ -210,9 +212,9 @@ $(document).ready(function () {
                                 return data || '<span class="sexp-opacity-5">Sin devolver</span>';
                             }
                         },
-                        { data: 'motivo' },
-                        { data: 'solicitante' },
-                        { data: 'area_destino' },
+                        { data: 'motivo', render: sexpEsc },
+                        { data: 'solicitante', render: sexpEsc },
+                        { data: 'area_destino', render: sexpEsc },
                         {
                             data: 'estado',
                             render: function (data) {
