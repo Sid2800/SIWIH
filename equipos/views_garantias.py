@@ -21,8 +21,12 @@ from .models import (
     MotivoCierreGarantia,
     PausaGarantia,
 )
-from .decorators import exige_editar_equipos, exige_ver_equipos
-from .permisos import puede_editar_equipos
+from .decorators import (
+    exige_editar_equipos,
+    exige_pertenencia_al_dispositivo,
+    exige_ver_equipos,
+)
+from .permisos import puede_actuar_sobre_dispositivo, puede_editar_equipos
 from .services.garantia_service import (
     calcular_estado_cerrada,
     calcular_estado_garantia,
@@ -218,7 +222,10 @@ def gestionar_garantia(request, dispositivo_id):
     form_garantia = None
     form_cierre = None
 
-    if puede_editar_equipos(request.user):
+    # Ver la garantia de otra area se permite; moverla, no.
+    if puede_editar_equipos(request.user) and puede_actuar_sobre_dispositivo(
+        request.user, dispositivo
+    ):
         if pausa is not None:
             formulario = RetornoGarantiaForm(pausa=pausa)
         elif permitido:
@@ -245,6 +252,7 @@ def gestionar_garantia(request, dispositivo_id):
 
 
 @exige_editar_equipos
+@exige_pertenencia_al_dispositivo
 @registrar_errores_vista("Error al registrar la garantia del equipo")
 def registrar_garantia(request, dispositivo_id):
     """Registra una garantia nueva y cierra la anterior si la habia.
@@ -306,6 +314,7 @@ def registrar_garantia(request, dispositivo_id):
 
 
 @exige_editar_equipos
+@exige_pertenencia_al_dispositivo
 @registrar_errores_vista("Error al terminar la garantia del equipo")
 def terminar_garantia(request, dispositivo_id):
     """Cierra a mano la garantia vigente, sin poner otra en su lugar.
@@ -351,6 +360,7 @@ def terminar_garantia(request, dispositivo_id):
 
 
 @exige_editar_equipos
+@exige_pertenencia_al_dispositivo
 @registrar_errores_vista("Error al registrar la salida del equipo")
 def registrar_salida_garantia(request, dispositivo_id):
     """Anota que el equipo salio a reparacion y su garantia deja de correr."""
@@ -393,6 +403,7 @@ def registrar_salida_garantia(request, dispositivo_id):
 
 
 @exige_editar_equipos
+@exige_pertenencia_al_dispositivo
 @registrar_errores_vista("Error al registrar el retorno del equipo")
 def registrar_retorno_garantia(request, dispositivo_id):
     """Cierra la pausa y suma al vencimiento los dias que estuvo fuera."""

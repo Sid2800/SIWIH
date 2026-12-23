@@ -8447,3 +8447,99 @@ class ProgramarEquiposDePruebaTests(TestCase):
             1,
         )
         self.assertFalse(planes.filter(dispositivo=self.equipo).exists())
+
+
+class EquipoDeOtraAreaTests(TestCase):
+    """La ficha del equipo se cambia solo desde su area, tambien por URL."""
+
+    @classmethod
+    def setUpTestData(cls):
+        AislamientoPorAreaTests.setUpTestData.__func__(cls)
+        cls.ajeno = cls.visita_de_biomedico.plan.dispositivo
+
+    RUTAS = (
+        "editar_dispositivo_equipos",
+        "agregar_imagen_dispositivo_equipos",
+        "tramite_baja_dispositivo_equipos",
+        "ficha_baja_dispositivo_equipos",
+        "registrar_garantia_equipos",
+        "terminar_garantia_equipos",
+        "registrar_salida_garantia_equipos",
+        "registrar_retorno_garantia_equipos",
+    )
+
+    def test_ninguna_ruta_que_cambia_el_equipo_admite_a_otra_area(self):
+        self.client.force_login(self.usuario_soporte)
+        for nombre in self.RUTAS:
+            for metodo in (self.client.get, self.client.post):
+                with self.subTest(ruta=nombre, metodo=metodo.__name__):
+                    respuesta = metodo(reverse(nombre, args=[self.ajeno.pk]))
+                    self.assertRedirects(
+                        respuesta,
+                        reverse("acceso_denegado"),
+                        fetch_redirect_response=False,
+                    )
+
+    def test_su_propia_area_si_puede_editar_y_ver_la_baja(self):
+        self.client.force_login(self.usuario_biomedico)
+        for nombre in (
+            "editar_dispositivo_equipos",
+            "tramite_baja_dispositivo_equipos",
+        ):
+            with self.subTest(ruta=nombre):
+                respuesta = self.client.get(reverse(nombre, args=[self.ajeno.pk]))
+                self.assertEqual(respuesta.status_code, 200)
+
+    def test_la_garantia_de_otra_area_se_consulta_sin_formularios(self):
+        url = reverse("gestionar_garantia_equipos", args=[self.ajeno.pk])
+
+        self.client.force_login(self.usuario_soporte)
+        contexto = self.client.get(url).context
+        self.assertIsNone(contexto["form"])
+        self.assertIsNone(contexto["form_garantia"])
+
+        self.client.force_login(self.usuario_biomedico)
+        self.assertIsNotNone(self.client.get(url).context["form_garantia"])
+
+
+class SolicitudRepetidaTests(TestCase):
+    """Un equipo no lleva dos solicitudes en pie, venga de donde venga."""
+
+    @classmethod
+    def setUpTestData(cls):
+        TicketDePapelTests.setUpTestData.__func__(cls)
+
+    _datos_del_formulario = TicketDePapelTests._datos_del_formulario
+    _papel = TicketDePapelTests._papel
+
+    def _digitar(self):
+        self.client.force_login(self.recibe)
+        return self.client.post(
+            reverse("ticket_papel_equipos"), self._datos_del_formulario()
+        )
+
+    def test_el_papel_repetido_se_rechaza_y_dice_cual_esta_en_curso(self):
+        self.assertEqual(self._digitar().status_code, 302)
+        primero = TicketMantenimiento.objects.get()
+
+        respuesta = self._digitar()
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, primero.numero_ticket)
+        self.assertEqual(TicketMantenimiento.objects.count(), 1)
+
+    def test_con_la_anterior_cerrada_si_se_puede_volver_a_pedir(self):
+        rechazar_ticket(self._papel(), self.biomedico, "No corresponde.")
+        self.assertEqual(self._digitar().status_code, 302)
+        self.assertEqual(TicketMantenimiento.objects.count(), 2)
+
+    def test_dos_equipos_descritos_a_mano_no_se_estorban(self):
+        self.client.force_login(self.recibe)
+        for _ in range(2):
+            respuesta = self.client.post(
+                reverse("ticket_papel_equipos"),
+                self._datos_del_formulario(
+                    dispositivo="", equipo_descrito="Ventilador"
+                ),
+            )
+            self.assertEqual(respuesta.status_code, 302)

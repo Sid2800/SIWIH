@@ -164,6 +164,35 @@ def equipos_con_encargo_abierto(user):
     )
 
 
+def apartar_equipo_sin_encargo(dispositivo):
+    """Bloquea el equipo y comprueba que no tenga ya una solicitud en pie.
+
+    La llaman las dos altas -digital y papel- justo antes de crear, dentro de
+    su transaccion. El bloqueo es lo que sirve contra el doble clic: la segunda
+    peticion espera a la primera y entonces si ve su encargo. Preguntar sin
+    bloquear dejaria pasar a las dos.
+
+    Un equipo descrito a mano no se puede comparar con otro: no se comprueba.
+    """
+    if dispositivo is None:
+        return
+
+    Dispositivo.objects.select_for_update().get(pk=dispositivo.pk)
+    abierto = (
+        TicketMantenimiento.objects.filter(
+            dispositivo=dispositivo, estado__in=ESTADOS_ABIERTOS
+        )
+        .order_by("pk")
+        .first()
+    )
+
+    if abierto is not None:
+        raise ValueError(
+            f"Ese equipo ya tiene la solicitud {abierto.numero_ticket} en curso. "
+            "No hace falta pedirla otra vez."
+        )
+
+
 def equipos_a_cargo_de(user):
     """Los equipos por los que responde esa persona, y solo esos.
 

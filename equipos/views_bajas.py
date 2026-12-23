@@ -12,7 +12,7 @@ from django.views.decorators.http import require_http_methods
 from core.services.server_image.media_service import MediaService
 from .forms import BajaDispositivoForm
 from .models import Dispositivo, EstadoDispositivo, OrdenTrabajoBajaDispositivo
-from .decorators import exige_baja_equipos
+from .decorators import exige_baja_equipos, exige_pertenencia_al_dispositivo
 from .services.ficha_baja_pdf_service import FichaBajaPdfService
 from .view_helpers import (
     _obtener_asignacion_actual,
@@ -40,6 +40,7 @@ def _obtener_o_crear_orden_trabajo_baja(dispositivo, usuario):
 
 
 @exige_baja_equipos
+@exige_pertenencia_al_dispositivo
 @registrar_errores_vista("Error en tramite de baja de equipo")
 def tramite_baja_dispositivo(request, dispositivo_id):
     # No existe un estado pendiente. La baja se crea solamente cuando el
@@ -163,6 +164,7 @@ def tramite_baja_dispositivo(request, dispositivo_id):
 
 
 @exige_baja_equipos
+@exige_pertenencia_al_dispositivo
 @registrar_errores_vista("Error al generar ficha de baja de equipo")
 @require_http_methods(["GET", "POST"])
 def ficha_baja_dispositivo_pdf(request, dispositivo_id):

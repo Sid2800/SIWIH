@@ -27,7 +27,11 @@ from .models import (
     PlanMantenimiento,
     TipoDispositivo,
 )
-from .decorators import exige_editar_equipos, exige_ver_equipos
+from .decorators import (
+    exige_editar_equipos,
+    exige_pertenencia_al_dispositivo,
+    exige_ver_equipos,
+)
 from .permisos import (
     puede_actuar_sobre_dispositivo,
     puede_gestionar_mantenimiento_equipos,
@@ -700,6 +704,7 @@ def detalle_dispositivo(request, dispositivo_id):
     )
 
 @exige_editar_equipos
+@exige_pertenencia_al_dispositivo
 @registrar_errores_vista("Error al editar equipo")
 def editar_dispositivo(request, dispositivo_id):
     # Reutiliza DispositivoCreateForm y el template de registro.
@@ -782,6 +787,7 @@ def editar_dispositivo(request, dispositivo_id):
 
 
 @exige_editar_equipos
+@exige_pertenencia_al_dispositivo
 @registrar_errores_vista("Error al agregar fotografía de equipo")
 @require_POST
 def agregar_imagen_dispositivo(request, dispositivo_id):

@@ -34,6 +34,7 @@ from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -70,6 +71,7 @@ from .services.ticket_reporte_service import (
 )
 from .services.ticket_service import (
     aceptar_ticket,
+    apartar_equipo_sin_encargo,
     cola_de,
     crear_ticket,
     crear_ticket_de_papel,
@@ -197,16 +199,18 @@ def pedir_ayuda(request):
         datos = formulario.cleaned_data
 
         try:
-            ticket = crear_ticket(
-                request.user,
-                dispositivo=datos.get("dispositivo"),
-                equipo_descrito=datos.get("equipo_descrito", ""),
-                ficha_o_inventario=datos.get("ficha_o_inventario", ""),
-                sin_equipo=datos.get("sin_equipo", False),
-                area_destino=datos.get("area_destino"),
-                asignado_a=datos["asignado_a"],
-                problema=datos["problema"],
-            )
+            with transaction.atomic():
+                apartar_equipo_sin_encargo(datos.get("dispositivo"))
+                ticket = crear_ticket(
+                    request.user,
+                    dispositivo=datos.get("dispositivo"),
+                    equipo_descrito=datos.get("equipo_descrito", ""),
+                    ficha_o_inventario=datos.get("ficha_o_inventario", ""),
+                    sin_equipo=datos.get("sin_equipo", False),
+                    area_destino=datos.get("area_destino"),
+                    asignado_a=datos["asignado_a"],
+                    problema=datos["problema"],
+                )
         except ValueError as error:
             formulario.add_error(None, str(error))
         else:
@@ -568,16 +572,18 @@ def ticket_papel(request):
         datos = formulario.cleaned_data
 
         try:
-            ticket = crear_ticket_de_papel(
-                request.user,
-                datos["solicitado_por"],
-                datos["fecha_solicitud"],
-                datos["asignado_a"],
-                dispositivo=datos.get("dispositivo"),
-                equipo_descrito=datos.get("equipo_descrito", ""),
-                ficha_o_inventario=datos.get("ficha_o_inventario", ""),
-                problema=datos["problema"],
-            )
+            with transaction.atomic():
+                apartar_equipo_sin_encargo(datos.get("dispositivo"))
+                ticket = crear_ticket_de_papel(
+                    request.user,
+                    datos["solicitado_por"],
+                    datos["fecha_solicitud"],
+                    datos["asignado_a"],
+                    dispositivo=datos.get("dispositivo"),
+                    equipo_descrito=datos.get("equipo_descrito", ""),
+                    ficha_o_inventario=datos.get("ficha_o_inventario", ""),
+                    problema=datos["problema"],
+                )
         except ValueError as error:
             formulario.add_error(None, str(error))
         else:
