@@ -613,7 +613,7 @@ class SeguridadDePrestamosTests(DatosDePrestamoMixin, TestCase):
 
     def test_el_tope_es_de_cien_filas(self):
         from django.test import RequestFactory
-        from expediente.services.parametros import parametros_tabla
+        from s_exp.services.parametros import parametros_tabla
         pedido = RequestFactory().get("/", {"start": "5", "length": "20000"})
         self.assertEqual(parametros_tabla(pedido), (0, 5, 100))
 

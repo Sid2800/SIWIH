@@ -12,7 +12,7 @@ from django.views.decorators.http import require_POST, require_GET
 from django.views.decorators.csrf import csrf_protect
 
 
-from expediente.services.parametros import entero
+from s_exp.services.parametros import entero
 from s_exp.models import (
     SolicitudPrestamo, Prestamo, LogHistorico,
     EstadoSolicitud, EstadoPrestamo, TipoAccionLog,

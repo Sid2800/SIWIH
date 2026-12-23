@@ -96,7 +96,6 @@ document.addEventListener("DOMContentLoaded", () => {
         },
         { 
             data: "ubicacion_descripcion",
-            render: $.fn.dataTable.render.text(),
             responsivePriority: 2
         },
     
@@ -125,19 +124,17 @@ document.addEventListener("DOMContentLoaded", () => {
                 width: "6px",
                 render: function(data){
                     if (data) {
-                        return sexpEsc(data.substring(0, 13)); // Retorna solo los primeros 13 caracteres
+                        return data.substring(0, 13); // Retorna solo los primeros 13 caracteres
                     }
                     return "";
                 }
             },  
         {
             data: "propietario_nombres",
-            render: $.fn.dataTable.render.text(),
             responsivePriority: 4
         },
         {
             data: "propietario_apellidos",
-            render: $.fn.dataTable.render.text(),
         },
         {
             data: null,
@@ -153,7 +150,7 @@ document.addEventListener("DOMContentLoaded", () => {
             render: function (data) {
                 let fecha = data.fecha_modificado ? formatFecha(data.fecha_modificado) : "No disponible";
                 let usuario = data.modificado_por__username || "Desconocido";
-                return `<span>📅 ${fecha} | 👤 ${sexpEsc(usuario)}</span>`;
+                return `<span>📅 ${fecha} | 👤 ${usuario}</span>`;
             },
         }, 
     

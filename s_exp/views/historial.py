@@ -12,7 +12,7 @@ from django.views.decorators.http import require_GET
 
 from django.db.models import Count, Prefetch, Q
 
-from expediente.services.parametros import parametros_tabla
+from s_exp.services.parametros import parametros_tabla
 from s_exp.models import (
     SolicitudPrestamo, SolicitudExpedienteDetalle, ExpedienteEstadoLog,
     EstadoSolicitud, EstadoPrestamo,

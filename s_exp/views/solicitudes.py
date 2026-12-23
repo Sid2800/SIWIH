@@ -21,7 +21,7 @@ from s_exp.models import (
     EstadoSolicitud, EstadoExpedienteFisico,
 )
 from expediente.models import Expediente, PacienteAsignacion
-from expediente.services.parametros import entero, parametros_tabla
+from s_exp.services.parametros import entero, parametros_tabla
 
 #sid
 from core.services.expediente_service import ExpedienteService

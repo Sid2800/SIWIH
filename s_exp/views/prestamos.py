@@ -15,7 +15,7 @@ from django.views.decorators.csrf import csrf_protect
 from django.db import transaction
 from django.db.models import Prefetch, Q
 
-from expediente.services.parametros import entero, parametros_tabla
+from s_exp.services.parametros import entero, parametros_tabla
 from s_exp.models import (
     ExpedienteEstadoLog, Prestamo, SolicitudExpedienteDetalle, SolicitudPrestamo,
 )
